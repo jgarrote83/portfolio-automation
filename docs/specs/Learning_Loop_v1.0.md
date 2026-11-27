@@ -161,8 +161,9 @@ approval mechanics; the badge is what the operator sees.
 | 3 — Structural | Roster, gates, validator, new signals | **No diff permitted.** The proposal's artifact is a spec document draft (like roster_revision_2026-07) PLUS an `implementation_brief`: a structured build-prompt skeleton (task decomposition, files expected to change, constraints, test expectations). Approval files the spec under `docs/specs/` for a separate human-driven implementation cycle |
 
 **Target-file allowlist (classes 1–2):** {`src/config/project-instructions.md`,
-`src/config/risk-limits.json`, `src/config/sleeve-roles.json`,
-`config/flex-candidates.json`}. A diff targeting ANY other path — code,
+`src/config/risk-limits.json`, `src/config/sleeve-roles.json`}
+(`flex-candidates.json` was listed here under a path that never existed until 2026-11-27 — removed
+per ORB Phase 0 decision R6; the bad path had crashed every cycle). A diff targeting ANY other path — code,
 workflows, validator, infra — is schema-invalid by construction.
 
 **Hard caps:** ≤3 proposals per cycle (class-0 excluded). ≤1 class-3 per cycle.

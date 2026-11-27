@@ -50,7 +50,7 @@ plus verbatim text. In priority order:
    grades have matured.
 4. **Live config, verbatim, fetched from GitHub at master HEAD** (not the
    deployed package): `project-instructions.md`, `risk-limits.json`,
-   `sleeve-roles.json`, `flex-candidates.json`. The bundle also gives you
+   `sleeve-roles.json`. The bundle also gives you
    `diff_base_sha` — every diff you write must apply cleanly against these
    exact file contents.
 5. **`FOLLOWUPS.md`** (open items only — the Done section is stripped).
@@ -148,7 +148,7 @@ class-2 bar every other parameter proposal must clear.
 
 **Target-file allowlist (classes 1–2 only):**
 `src/config/project-instructions.md`, `src/config/risk-limits.json`,
-`src/config/sleeve-roles.json`, `config/flex-candidates.json`. A diff against
+`src/config/sleeve-roles.json`. A diff against
 any other path — code, workflows, the validator, infra — is not something you
 have the authority to propose as a diff; if the change requires touching one
 of those, it is class 3.

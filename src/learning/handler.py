@@ -123,7 +123,9 @@ def _last_completed_cycle_date() -> str | None:
 def already_ran_today(cycle_id: str) -> bool:
     """Rate limit for the manual `/learning_run` trigger (spec §4: 1/day)."""
     rows = query_entities(_CYCLES_TABLE, f"RowKey eq '{cycle_id}'")
-    return len(rows) > 0
+    # A `failed_error` row (infra crash, usually before the model call) does not consume the day's run:
+    # otherwise fixing the cause could not be verified with a same-day manual retry.
+    return any(r.get("status") != "failed_error" for r in rows)
 
 
 def _build_user_message(bundle: dict, observation_only: bool) -> str:
@@ -216,11 +218,13 @@ def _persist_cycle(cycle_id: str, trigger: str, bundle: dict, parsed: dict, raw_
 
 
 def _persist_failed_cycle(cycle_id: str, trigger: str, bundle: dict | None, error_summary: str,
-                          raw_output: str | None) -> None:
+                          raw_output: str | None, status: str = "failed_validation",
+                          stage: str | None = None) -> None:
     write_json_blob(_LEARNING_CONTAINER, f"proposals/{cycle_id}.json", {
         "cycle": cycle_id,
         "trigger": trigger,
-        "status": "failed_validation",
+        "status": status,
+        "stage": stage,
         "diff_base_sha": (bundle or {}).get("diff_base_sha"),
         "bundle_stats": (bundle or {}).get("bundle_stats"),
         "error": error_summary,
@@ -230,7 +234,9 @@ def _persist_failed_cycle(cycle_id: str, trigger: str, bundle: dict | None, erro
         "PartitionKey": cycle_id[:7],
         "RowKey": cycle_id,
         "trigger": trigger,
-        "status": "failed_validation",
+        "status": status,
+        "stage": stage or "",
+        "model": _model_name(),
         "error": error_summary[:_ENTITY_TEXT_CAP],
     })
 
@@ -245,12 +251,35 @@ def run_cycle(trigger: str = "timer", date_str: str | None = None) -> dict:
     """
     today = date.fromisoformat(date_str) if date_str else date.today()
     cycle_id = today.isoformat()
+    stage = {"name": "start"}
+    bundle_ref: dict = {}
+    try:
+        return _run_cycle_stages(trigger, today, cycle_id, stage, bundle_ref)
+    except Exception as e:  # noqa: BLE001
+        # 2026-11-27: every cycle Sep-Nov 2026 crashed in build_bundle and left NO record anywhere a
+        # human looks (the timer swallowed it; LearningCycles stayed empty, so "no runs" looked like
+        # "not scheduled yet"). A crash now always lands a `failed_error` row + blob the tab shows.
+        logger.exception("Learning cycle %s crashed at stage %s", cycle_id, stage["name"])
+        try:
+            _persist_failed_cycle(cycle_id, trigger, bundle_ref.get("bundle"),
+                                  f"{type(e).__name__}: {e}", raw_output=None,
+                                  status="failed_error", stage=stage["name"])
+        except Exception:  # noqa: BLE001
+            logger.exception("Learning cycle %s: could not persist the failure record", cycle_id)
+        raise
 
+
+def _run_cycle_stages(trigger: str, today: date, cycle_id: str, stage: dict, bundle_ref: dict) -> dict:
+    """run_cycle's body. Updates ``stage["name"]`` as it goes so a crash can be recorded with WHERE it
+    happened, and parks the bundle in ``bundle_ref`` so the failure record can carry its stats."""
+    stage["name"] = "history_read"
     report_dates = _list_report_dates()
     last_completed = _last_completed_cycle_date()
     observation_only = is_observation_only(last_completed, today, report_dates)
 
+    stage["name"] = "bundle_build"
     bundle = build_bundle(today=today, max_tokens=_bundle_max_tokens())
+    bundle_ref["bundle"] = bundle
     due_ids = due_amendment_ids(
         bundle["override_history"], bundle["learning_history"].get("cycles") or [], today,
     )
@@ -258,6 +287,7 @@ def run_cycle(trigger: str = "timer", date_str: str | None = None) -> dict:
     system_prompt = _REVIEW_PROMPT_FILE.read_text(encoding="utf-8")
     user_message = _build_user_message(bundle, observation_only)
 
+    stage["name"] = "model_call"
     secrets = load_secrets()
     api_key = secrets.get("FoundryApiKey")
     client = FoundryClient(api_key=api_key, model=_model_name())
@@ -267,6 +297,7 @@ def run_cycle(trigger: str = "timer", date_str: str | None = None) -> dict:
     raw = client.complete(system=system_prompt, user_message=user_message,
                           max_tokens=_max_tokens(), temperature=_TEMPERATURE)
 
+    stage["name"] = "validate_persist"
     result = validate_cycle_output(raw, bundle["live_config"], observation_only, due_ids)
     if not result["valid"]:
         logger.error("Learning cycle %s failed validation: %s", cycle_id, result["errors"])

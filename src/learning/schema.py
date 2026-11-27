@@ -22,8 +22,7 @@ TARGET_FILE_ALLOWLIST = (
     "src/config/project-instructions.md",
     "src/config/risk-limits.json",
     "src/config/sleeve-roles.json",
-    "config/flex-candidates.json",
-)
+)  # flex-candidates.json removed 2026-11-27 (ORB Phase 0 decision R6; see learning/bundle.py)
 MAX_NON_CLASS0_PROPOSALS = 3
 MAX_CLASS3_PROPOSALS = 1
 CHANGE_SUMMARY_MAX_CHARS = 120

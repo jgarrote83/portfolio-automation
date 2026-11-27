@@ -44,8 +44,11 @@ LIVE_CONFIG_FILES = (
     "src/config/project-instructions.md",
     "src/config/risk-limits.json",
     "src/config/sleeve-roles.json",
-    "config/flex-candidates.json",
 )
+# flex-candidates.json was listed here (as "config/flex-candidates.json", a path that never existed — the
+# file is src/config/) until 2026-11-27. The bad path 404'd in fetch_live_config, so EVERY monthly cycle
+# since launch crashed before reaching the model. Removed rather than corrected per ORB Phase 0 decision
+# R6 (Flex is being retired; ORB config does not join the allowlist).
 FOLLOWUPS_PATH = "FOLLOWUPS.md"
 
 _TRAILING_REPORT_DAYS = 35

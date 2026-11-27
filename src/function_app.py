@@ -348,11 +348,10 @@ def learning_reviewer(timer: func.TimerRequest) -> None:
         return
     if timer.past_due:
         logger.warning("learning_reviewer timer was past due — running now")
-    try:
-        result = run_cycle(trigger="timer")
-        logger.info("learning_reviewer result: %s", result.get("status"))
-    except Exception:  # noqa: BLE001
-        logger.exception("learning_reviewer failed")
+    result = run_cycle(trigger="timer")  # a crash persists a failed_error row, then re-raises (2026-11-27)
+    logger.info("learning_reviewer result: %s", result.get("status"))
+    # Deliberately no blanket except: swallowing the error made Sep/Oct/Nov 2026's crashes show as
+    # "Succeeded" invocations in App Insights. Letting it propagate marks the invocation Failed.
 
 
 @app.route(

@@ -139,10 +139,10 @@ def test_allowlist_rejects_code_file():
     assert any("not in the allowlist" in e for e in res["errors"])
 
 
-def test_allowlist_accepts_all_four_files():
+def test_allowlist_accepts_all_three_files():
     for path in (
         "src/config/project-instructions.md", "src/config/risk-limits.json",
-        "src/config/sleeve-roles.json", "config/flex-candidates.json",
+        "src/config/sleeve-roles.json",
     ):
         base = {path: _BASE_CONTENT}
         doc = _doc(proposals=[_proposal(target_file=path)])

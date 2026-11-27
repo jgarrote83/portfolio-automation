@@ -161,3 +161,65 @@ def test_completed_cycle_writes_proposal_rows(monkeypatch):
     assert upserted["LearningProposals"][0]["status"] == "pending"
     blob = written_blobs[("learning", "proposals/2026-07-19.json")]
     assert blob["status"] == "completed"
+
+
+# --- 2026-11-27: crash visibility (every Sep-Nov 2026 cycle crashed silently in build_bundle) ----------
+
+def test_bundle_crash_persists_failed_error_row_and_reraises(monkeypatch):
+    import pytest
+    written_blobs, upserted = _patch_common(monkeypatch, raw_output="{}")
+
+    def boom(**kw):
+        raise RuntimeError("404 Client Error: Not Found for url: .../config/flex-candidates.json")
+
+    monkeypatch.setattr(lh, "build_bundle", boom)
+    with pytest.raises(RuntimeError):
+        lh.run_cycle(trigger="timer", date_str="2026-11-07")
+
+    rows = upserted["LearningCycles"]
+    assert len(rows) == 1
+    assert rows[0]["status"] == "failed_error"
+    assert rows[0]["stage"] == "bundle_build"
+    assert "flex-candidates" in rows[0]["error"]
+    blob = written_blobs[("learning", "proposals/2026-11-07.json")]
+    assert blob["status"] == "failed_error" and blob["stage"] == "bundle_build"
+    assert upserted["LearningProposals"] == []
+
+
+def test_model_crash_records_stage_and_bundle_stats(monkeypatch):
+    import pytest
+    written_blobs, upserted = _patch_common(monkeypatch, raw_output="{}")
+    monkeypatch.setattr(lh, "FoundryClient", lambda api_key, model: _FakeFoundryClient("{}", ready=False))
+    with pytest.raises(RuntimeError):
+        lh.run_cycle(trigger="manual", date_str="2026-11-07")
+    assert upserted["LearningCycles"][0]["stage"] == "model_call"
+    assert written_blobs[("learning", "proposals/2026-11-07.json")]["bundle_stats"] == {"reports_kept": 0}
+
+
+def test_failure_record_write_failing_still_reraises_original(monkeypatch):
+    import pytest
+    _patch_common(monkeypatch, raw_output="{}")
+    monkeypatch.setattr(lh, "build_bundle", lambda **kw: (_ for _ in ()).throw(ValueError("orig")))
+    monkeypatch.setattr(lh, "write_json_blob", lambda *a, **k: (_ for _ in ()).throw(OSError("storage down")))
+    with pytest.raises(ValueError, match="orig"):
+        lh.run_cycle(trigger="timer", date_str="2026-11-07")
+
+
+def test_already_ran_today_ignores_failed_error_rows(monkeypatch):
+    monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: [{"RowKey": "2026-11-27", "status": "failed_error"}])
+    assert lh.already_ran_today("2026-11-27") is False
+    monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: [{"RowKey": "2026-11-27", "status": "failed_validation"}])
+    assert lh.already_ran_today("2026-11-27") is True
+    monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: [])
+    assert lh.already_ran_today("2026-11-27") is False
+
+
+def test_every_live_config_and_allowlist_path_exists_in_repo():
+    """The guard that would have caught the 2026-07 → 2026-11 outage: the reviewer fetches these paths
+    from GitHub raw with raise_for_status, so one non-existent path crashes every cycle."""
+    from learning.bundle import LIVE_CONFIG_FILES
+    from learning.schema import TARGET_FILE_ALLOWLIST
+    root = os.path.join(os.path.dirname(__file__), "..")
+    for path in set(LIVE_CONFIG_FILES) | set(TARGET_FILE_ALLOWLIST):
+        assert os.path.isfile(os.path.join(root, path)), f"{path} does not exist in the repo"
+    assert set(LIVE_CONFIG_FILES) == set(TARGET_FILE_ALLOWLIST)
