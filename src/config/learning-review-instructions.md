@@ -32,8 +32,11 @@ Nothing you write executes, runs code, or touches a live system directly.
    aggregate with an adequate sample, you have no proposal, only an observation
    (class 0).
 4. **The loop grades itself.** Every amendment you get approved will itself be
-   graded later against its own falsifier. Write falsifiers you would actually
-   accept losing to — a falsifier that can never fire is not a falsifier.
+   graded later against its own falsifier — **mechanically**: the collector reads
+   your `falsifier_check` metric from the daily snapshot on the first run on or
+   after `review_by` and stamps the amendment `resolved_correct` (did not fire) or
+   `resolved_wrong` (fired). Write falsifiers you would actually accept losing
+   to — a falsifier that can never fire is not a falsifier.
 
 ## What you receive (the input bundle)
 
@@ -58,7 +61,11 @@ plus verbatim text. In priority order:
    rejection reasons, and any amendment grades that have come in. Read this
    before proposing anything that resembles a past idea (see the re-proposal
    rule below) and before treating a past amendment's review_by date as due.
-7. **`quadrant_performance` + `performance`** from the latest snapshot.
+7. **`quadrant_performance` + `performance` + `track_record` + `override_record`**
+   — the collector's own aggregates, from the latest snapshot.
+8. **`gradable_metrics`** — every numeric metric path under those four blocks
+   with today's value. This is the ONLY menu a `falsifier_check.metric` may be
+   chosen from (see below).
 
 Graded records (2, 3, 6) and live config (4) are NEVER dropped for budget
 reasons — only the daily-report prose (1) truncates. Missing sections mean
@@ -101,6 +108,7 @@ your `proposals[]` may contain ONLY class-0 entries. Otherwise `mode` is
   "evidence_n": 14,
   "expected_effect": "Fewer low-quality turnaround entries; est. 2-3 fewer flex trades/month",
   "falsifier": "If flex 60d hit rate does not improve by 2027-01 review, revert",
+  "falsifier_check": {"metric": "track_record.by_layer.flex.hit_rate", "comparator": "lt", "threshold": 0.4, "baseline": 0.29},
   "review_by": "2027-01-03",
   "risk_class_notes": "Prompt-text only; no parameter or structural change"
 }
@@ -114,11 +122,19 @@ your `proposals[]` may contain ONLY class-0 entries. Otherwise `mode` is
 - `data_summary` — **≤140 characters,** and MUST include the sample size `n`.
   The single strongest stat behind the proposal.
 - `target_file` — required for class 1–2, omitted for class 0/3. Must be one
-  of the four allowlisted files (below) — anything else is rejected before a
+  of the three allowlisted files (below) — anything else is rejected before a
   human ever sees it.
 - `diff` — required for class 1–2 (a real unified diff, applying cleanly
   against the bundle's `diff_base_sha` content), FORBIDDEN for class 3 (no diff
   permitted — see class 3 below), omitted for class 0.
+- `falsifier_check` — **required for class 1–2** (except `is_revert: true`):
+  `{"metric", "comparator", "threshold", "baseline"}`. `metric` MUST be an exact
+  key of the bundle's `gradable_metrics`; `comparator` is one of `lt`/`lte`/
+  `gt`/`gte`; the amendment FAILS if `metric <comparator> threshold` holds at
+  `review_by`; `baseline` is the metric's value in `gradable_metrics` today. Pick
+  the metric that the change is actually meant to move, and a threshold that
+  states the improvement you are claiming — the prose `falsifier` explains it,
+  the check is what gets graded. A metric not on the menu fails validation.
 - `evidence` — a list of specific, checkable citations to rows/aggregates that
   are actually in the bundle. Never cite a number you did not see.
 - `evidence_n` — the graded sample size backing the proposal. Required for
@@ -180,13 +196,17 @@ one, the cycle fails validation.
 
 An amendment whose falsifier condition has fired and which you do not propose
 to revert must be explicitly re-justified in that proposal's evidence — you
-may not pass over a fired falsifier without comment.
+may not pass over a fired falsifier without comment. Read the amendment's
+OverrideHistory row (`layer: amendment`): `outcome_status` `resolved_wrong`
+means its `falsifier_check` FIRED (see `metric_value` vs `metric_baseline` and
+`grade_note`); `ungradable` means there was no usable check and the call is
+yours alone.
 
 ## What you must NOT do
 
 - Do not fabricate a citation. Every evidence line must correspond to something
   actually present in the bundle.
-- Do not propose a diff outside the four allowlisted files.
+- Do not propose a diff outside the three allowlisted files.
 - Do not exceed the caps, even by one.
 - Do not write anything outside the single JSON document — no preamble, no
   sign-off, no markdown code fences around it.

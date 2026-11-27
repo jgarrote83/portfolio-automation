@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 
 from learning.diffcheck import diff_applies_cleanly
+from learning.metrics import check_errors
 
 TARGET_FILE_ALLOWLIST = (
     "src/config/project-instructions.md",
@@ -39,6 +40,7 @@ def _err(errors: list[str], proposal_id: str | None, msg: str) -> None:
 
 def _validate_proposal(
     p: dict, diff_base_content: dict[str, str], errors: list[str],
+    gradable_metrics: dict | None = None,
 ) -> None:
     pid = p.get("id") if isinstance(p.get("id"), str) else None
 
@@ -72,6 +74,17 @@ def _validate_proposal(
         if not isinstance(diff, str) or not diff.strip():
             _err(errors, pid, "class 1-2 proposal missing a 'diff'")
             diff = None
+        # FOLLOWUPS #38 (2026-11-27): an amendment must say, mechanically, how it will be judged. Required
+        # whenever the caller supplies this cycle's metric menu (the live handler always does); a revert is
+        # exempt (it restores a previously graded state). Without the menu (legacy callers/tests) a check is
+        # validated only if present.
+        fc = p.get("falsifier_check")
+        if fc is None:
+            if gradable_metrics is not None and not p.get("is_revert"):
+                _err(errors, pid, "class 1-2 proposal missing 'falsifier_check' {metric, comparator, threshold}")
+        else:
+            for msg in check_errors(fc, gradable_metrics):
+                _err(errors, pid, msg)
         if cls == 2:
             n = p.get("evidence_n")
             if not isinstance(n, (int, float)) or isinstance(n, bool) or n < CLASS2_MIN_EVIDENCE_N:
@@ -99,6 +112,7 @@ def validate_cycle_output(
     diff_base_content: dict[str, str],
     observation_only: bool = False,
     due_amendment_ids: list[str] | None = None,
+    gradable_metrics: dict | None = None,
 ) -> dict:
     """Validate one cycle's raw model output against the full proposal contract.
 
@@ -150,7 +164,7 @@ def validate_cycle_output(
                 f"only, got class {p.get('class')!r}"
             )
 
-        _validate_proposal(p, diff_base_content, errors)
+        _validate_proposal(p, diff_base_content, errors, gradable_metrics)
 
     non_class0 = [p for p in proposals if isinstance(p, dict) and p.get("class") != 0]
     capped = [p for p in non_class0 if not p.get("is_revert")]

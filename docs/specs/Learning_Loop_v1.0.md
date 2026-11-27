@@ -138,6 +138,7 @@ Each proposal:
   "evidence_n": 14,
   "expected_effect": "Fewer low-quality turnaround entries; est. 2-3 fewer flex trades/month",
   "falsifier": "If flex 60d hit rate does not improve by 2027-01 review, revert",
+  "falsifier_check": {"metric": "track_record.by_layer.flex.hit_rate", "comparator": "lt", "threshold": 0.4, "baseline": 0.29},
   "review_by": "2027-01-03",
   "risk_class_notes": "Prompt-text only; no parameter or structural change"
 }
@@ -227,10 +228,18 @@ long-term replacement — noted, not required for v1.
 ## 9. The meta-loop (grading amendments)
 
 Every applied class-1/2 amendment writes an OverrideHistory row: layer
-`amendment`, the proposal id, its falsifier and review_by. A third grading
-function (sibling of `_grade_switch`, per the shape sketched in the
-`regime_suspect` docstring) evaluates at the falsifier's own terms where
-mechanically measurable — deferred until ≥5 amendments exist (FOLLOWUPS entry).
+`amendment`, the proposal id, its falsifier, its structured `falsifier_check`
+and review_by. **Built 2026-11-27 (FOLLOWUPS #38, no longer deferred):** a
+class 1-2 proposal must carry `falsifier_check = {metric, comparator,
+threshold, baseline}`, where `metric` is a dotted path from the cycle's
+`gradable_metrics` menu (every numeric leaf of the snapshot's `performance`,
+`track_record`, `override_record`, `quadrant_performance` blocks, with today's
+value = baseline). `src/learning/grader.py` runs inside the daily collector
+after the snapshot is written and stamps each amendment on the first run on or
+after `review_by`: `resolved_wrong` if `metric <comparator> threshold` (the
+falsifier fired), `resolved_correct` otherwise, `ungradable` when there is no
+check or the metric does not resolve within 7 days. Grades reach the next
+cycle through the OverrideHistory layer the bundle already carries.
 Independently, every amendment is force-reviewed by the reviewer at its
 `review_by` cycle: **keep / revert / amend**, with revert proposals exempt from
 the 3-proposal cap. An amendment whose falsifier fired and was not reverted

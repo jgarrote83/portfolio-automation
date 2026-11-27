@@ -412,8 +412,8 @@ def _find_proposal(table, proposal_id: str) -> dict | None:
 
 
 def _write_amendment_history(proposal: dict) -> None:
-    """OverrideHistory row, layer amendment (spec §9) — grading hooks null;
-    the mechanical grader is deferred (Task G FOLLOWUPS entry)."""
+    """OverrideHistory row, layer amendment (spec §9) — grading hooks null until review_by, when the
+    collector's mechanical grader (src/learning/grader.py, FOLLOWUPS #38) stamps them."""
     table = _tables().get_table_client("OverrideHistory")
     cycle = str(proposal.get("cycle") or "")
     table.upsert_entity({
@@ -424,6 +424,9 @@ def _write_amendment_history(proposal: dict) -> None:
         "proposal_id": proposal.get("RowKey") or proposal.get("id"),
         "sleeve": proposal.get("target_file", ""),
         "falsifier": (proposal.get("falsifier") or "")[:32000],
+        # FOLLOWUPS #38: the structured check (JSON string) the collector's amendment grader evaluates at
+        # review_by. Empty for a pre-2026-11-27 proposal -> graded "ungradable" (human re-review decides).
+        "falsifier_check": proposal.get("falsifier_check") or "",
         "review_by": proposal.get("review_by", ""),
         "outcome_status": "",
         "resolved_correct": None,

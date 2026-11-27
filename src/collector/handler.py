@@ -4017,6 +4017,16 @@ def run() -> None:
     except Exception:  # noqa: BLE001
         logger.exception("Switch stamping failed (non-fatal)")
 
+    # --- FOLLOWUPS #38 (2026-11-27): grade Learning Loop amendments past review_by against
+    # their structured falsifier_check, read from THIS run's snapshot (non-fatal) -------------
+    try:
+        from learning.grader import stamp_amendment_outcomes
+        _n_amd = stamp_amendment_outcomes(snapshot, date.fromisoformat(today), query_entities, upsert_entity)
+        if _n_amd:
+            logger.info("Amendment grader: %d amendment(s) graded", _n_amd)
+    except Exception:  # noqa: BLE001
+        logger.exception("Amendment stamping failed (non-fatal)")
+
     # --- PR #41 M-B fix: backfill path="core_thematic" onto every legacy row ---
     # BEFORE either stamper/calibration query below scopes on it. Idempotent,
     # cheap no-op after the first run.

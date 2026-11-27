@@ -32,6 +32,8 @@ from shared.storage import (
 
 logger = logging.getLogger(__name__)
 
+from learning.metrics import gradable_metrics  # noqa: E402
+
 _GITHUB_OWNER = "jgarrote83"
 _GITHUB_REPO = "portfolio-automation"
 _GITHUB_API_BASE = f"https://api.github.com/repos/{_GITHUB_OWNER}/{_GITHUB_REPO}"
@@ -224,21 +226,23 @@ def fetch_learning_history() -> dict:
     return {"cycles": cycles, "proposals": proposals}
 
 
+_PERF_BLOCK_KEYS = ("performance", "quadrant_performance", "track_record", "override_record")
+
+
 def fetch_latest_performance_blocks() -> dict:
-    """`performance` + `quadrant_performance` from the most recent daily
-    snapshot ({} for either if unavailable)."""
+    """The feedback blocks (`performance`, `quadrant_performance`, `track_record`, `override_record`) from
+    the most recent daily snapshot ({} for any that is unavailable). track_record/override_record were added
+    2026-11-27: the reviewer previously saw only raw TradeHistory/OverrideHistory rows, never the collector's
+    own aggregates of them, and they are the blocks a falsifier_check is graded against."""
     dates = list_snapshot_dates()
     if not dates:
-        return {"performance": {}, "quadrant_performance": {}}
+        return {k: {} for k in _PERF_BLOCK_KEYS}
     try:
         snap = read_snapshot(dates[-1])
     except Exception:  # noqa: BLE001
         logger.warning("Learning bundle: could not read latest snapshot %s", dates[-1])
-        return {"performance": {}, "quadrant_performance": {}}
-    return {
-        "performance": snap.get("performance") or {},
-        "quadrant_performance": snap.get("quadrant_performance") or {},
-    }
+        return {k: {} for k in _PERF_BLOCK_KEYS}
+    return {k: snap.get(k) or {} for k in _PERF_BLOCK_KEYS}
 
 
 # ---------------------------------------------------------------------------
@@ -293,5 +297,9 @@ def build_bundle(today: date | None = None, max_tokens: int | None = None) -> di
         "learning_history": learning_history,
         "performance": perf_blocks.get("performance") or {},
         "quadrant_performance": perf_blocks.get("quadrant_performance") or {},
+        "track_record": perf_blocks.get("track_record") or {},
+        "override_record": perf_blocks.get("override_record") or {},
+        # The menu a class 1-2 falsifier_check must pick its metric from (value today = its baseline).
+        "gradable_metrics": gradable_metrics(perf_blocks),
         "bundle_stats": bundle_stats,
     }

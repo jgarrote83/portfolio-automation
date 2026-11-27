@@ -150,8 +150,18 @@ def _build_user_message(bundle: dict, observation_only: bool) -> str:
         ("Learning history (prior cycles + proposal decisions)", "learning_history"),
         ("performance", "performance"),
         ("quadrant_performance", "quadrant_performance"),
+        ("track_record (collector aggregate of TradeHistory)", "track_record"),
+        ("override_record (collector aggregate of OverrideHistory)", "override_record"),
     ):
-        parts.append(f"## {title}\n```json\n{json.dumps(bundle[key], default=str)}\n```\n")
+        parts.append(f"## {title}\n```json\n{json.dumps(bundle.get(key) or {}, default=str)}\n```\n")
+
+    parts.append(
+        "## gradable_metrics (falsifier_check menu: metric path -> value today)\n"
+        "Every class 1-2 proposal's `falsifier_check.metric` MUST be one of these exact keys; its value here "
+        "is the `baseline`. Amendment rows above (`layer: amendment`) that carry `outcome_status` were graded "
+        "mechanically at review_by against their own check.\n"
+        f"```json\n{json.dumps(bundle.get('gradable_metrics') or {}, default=str)}\n```\n"
+    )
 
     parts.append("## Daily reports (verbatim, oldest first; see bundle_stats for any drops)\n")
     for d, md in bundle["daily_reports"]:
@@ -202,6 +212,7 @@ def _persist_cycle(cycle_id: str, trigger: str, bundle: dict, parsed: dict, raw_
             "evidence_n": p.get("evidence_n"),
             "expected_effect": (p.get("expected_effect") or "")[:_ENTITY_TEXT_CAP],
             "falsifier": (p.get("falsifier") or "")[:_ENTITY_TEXT_CAP],
+            "falsifier_check": json.dumps(p["falsifier_check"]) if isinstance(p.get("falsifier_check"), dict) else "",
             "review_by": p.get("review_by", ""),
             "spec_draft": (p.get("spec_draft") or "")[:_ENTITY_TEXT_CAP],
             "implementation_brief": (p.get("implementation_brief") or "")[:_ENTITY_TEXT_CAP],
@@ -298,7 +309,8 @@ def _run_cycle_stages(trigger: str, today: date, cycle_id: str, stage: dict, bun
                           max_tokens=_max_tokens(), temperature=_TEMPERATURE)
 
     stage["name"] = "validate_persist"
-    result = validate_cycle_output(raw, bundle["live_config"], observation_only, due_ids)
+    result = validate_cycle_output(raw, bundle["live_config"], observation_only, due_ids,
+                                   gradable_metrics=bundle.get("gradable_metrics") or {})
     if not result["valid"]:
         logger.error("Learning cycle %s failed validation: %s", cycle_id, result["errors"])
         _persist_failed_cycle(cycle_id, trigger, bundle, "; ".join(result["errors"]), raw_output=raw)
