@@ -120,22 +120,36 @@ def _last_completed_cycle_date() -> str | None:
     return max(str(r.get("RowKey") or "") for r in rows)
 
 
-_MAX_DAILY_ATTEMPTS = 3
+# COST CAP (Jorge, 2026-11-27): at most this many reviewer model calls per cycle date, counting first
+# answers AND repair rounds. Every call sends the full bundle (up to LEARNING_BUNDLE_MAX_TOKENS input), so the
+# cap is on calls, not on attempts — 3 attempts with a repair each would otherwise be 6 calls.
+_MAX_DAILY_MODEL_CALLS = 3
 
 
-def _attempts_so_far(cycle_id: str) -> int:
-    rows = query_entities(_CYCLES_TABLE, f"RowKey eq '{cycle_id}'")
-    return max((int(r.get("attempts") or 1) for r in rows), default=0)
+def _usage(rows: list[dict]) -> tuple[int, int]:
+    """(attempts, model_calls) already spent on a cycle date. Rows written before these fields existed
+    count as 1 attempt and — unless they crashed before any model call — 1 call."""
+    attempts = calls = 0
+    for r in rows:
+        a = int(r.get("attempts") or 1)
+        legacy_calls = 0 if r.get("status") == "failed_error" else 1
+        c = int(r.get("model_calls") if r.get("model_calls") is not None else legacy_calls)
+        attempts, calls = max(attempts, a), max(calls, c)
+    return attempts, calls
+
+
+def _usage_so_far(cycle_id: str) -> tuple[int, int]:
+    return _usage(query_entities(_CYCLES_TABLE, f"RowKey eq '{cycle_id}'"))
 
 
 def already_ran_today(cycle_id: str) -> bool:
-    """Rate limit for the manual `/learning_run` trigger (spec §4: 1/day). A day with a COMPLETED cycle is
-    done. A day whose attempts all failed may be retried (so a fix can be verified the same day) up to
-    _MAX_DAILY_ATTEMPTS in total — each attempt can cost two model calls with the repair round."""
+    """Rate limit for the manual `/learning_run` trigger (spec §4). A day with a COMPLETED cycle is done.
+    A day whose attempts all failed may be retried (so a fix can be verified the same day) until
+    _MAX_DAILY_MODEL_CALLS model calls have been spent on it."""
     rows = query_entities(_CYCLES_TABLE, f"RowKey eq '{cycle_id}'")
     if any(r.get("status") == "completed" for r in rows):
         return True
-    return max((int(r.get("attempts") or 1) for r in rows), default=0) >= _MAX_DAILY_ATTEMPTS
+    return _usage(rows)[1] >= _MAX_DAILY_MODEL_CALLS
 
 
 def _build_user_message(bundle: dict, observation_only: bool) -> str:
@@ -203,7 +217,7 @@ def _build_repair_message(user_message: str, previous_output: str, errors: list[
 
 
 def _persist_cycle(cycle_id: str, trigger: str, bundle: dict, parsed: dict, raw_output: str,
-                   repaired_from: list[str] | None = None, attempt: int = 1) -> None:
+                   repaired_from: list[str] | None = None, attempt: int = 1, model_calls: int = 1) -> None:
     write_json_blob(_LEARNING_CONTAINER, f"proposals/{cycle_id}.json", {
         "cycle": cycle_id,
         "trigger": trigger,
@@ -231,6 +245,7 @@ def _persist_cycle(cycle_id: str, trigger: str, bundle: dict, parsed: dict, raw_
         "repaired": bool(repaired_from),
         "repair_errors": "; ".join(repaired_from or [])[:_ENTITY_TEXT_CAP],
         "attempts": attempt,
+        "model_calls": model_calls,
     })
     for p in parsed.get("proposals", []):
         upsert_entity(_PROPOSALS_TABLE, {
@@ -265,7 +280,7 @@ def _persist_cycle(cycle_id: str, trigger: str, bundle: dict, parsed: dict, raw_
 
 def _persist_failed_cycle(cycle_id: str, trigger: str, bundle: dict | None, error_summary: str,
                           raw_output: str | None, status: str = "failed_validation",
-                          stage: str | None = None, attempt: int = 1) -> None:
+                          stage: str | None = None, attempt: int = 1, model_calls: int = 0) -> None:
     write_json_blob(_LEARNING_CONTAINER, f"proposals/{cycle_id}.json", {
         "cycle": cycle_id,
         "trigger": trigger,
@@ -285,6 +300,7 @@ def _persist_failed_cycle(cycle_id: str, trigger: str, bundle: dict | None, erro
         "model": _model_name(),
         "error": error_summary[:_ENTITY_TEXT_CAP],
         "attempts": attempt,
+        "model_calls": model_calls,
     })
 
 
@@ -298,12 +314,15 @@ def run_cycle(trigger: str = "timer", date_str: str | None = None) -> dict:
     """
     today = date.fromisoformat(date_str) if date_str else date.today()
     cycle_id = today.isoformat()
-    stage = {"name": "start", "attempt": 1}
+    stage = {"name": "start", "attempt": 1, "calls": 0}
     bundle_ref: dict = {}
     try:
-        stage["attempt"] = _attempts_so_far(cycle_id) + 1
+        prior_attempts, prior_calls = _usage_so_far(cycle_id)
+        stage["attempt"], stage["calls"] = prior_attempts + 1, prior_calls
     except Exception:  # noqa: BLE001
-        logger.warning("Learning cycle %s: could not read prior attempts; recording attempt 1", cycle_id)
+        # Fail toward NOT spending: if usage can't be read, allow one call and no repair round.
+        logger.warning("Learning cycle %s: could not read prior usage; allowing a single call", cycle_id)
+        stage["calls"] = _MAX_DAILY_MODEL_CALLS - 1
     try:
         return _run_cycle_stages(trigger, today, cycle_id, stage, bundle_ref)
     except Exception as e:  # noqa: BLE001
@@ -314,7 +333,8 @@ def run_cycle(trigger: str = "timer", date_str: str | None = None) -> dict:
         try:
             _persist_failed_cycle(cycle_id, trigger, bundle_ref.get("bundle"),
                                   f"{type(e).__name__}: {e}", raw_output=None,
-                                  status="failed_error", stage=stage["name"], attempt=stage["attempt"])
+                                  status="failed_error", stage=stage["name"], attempt=stage["attempt"],
+                                  model_calls=stage["calls"])
         except Exception:  # noqa: BLE001
             logger.exception("Learning cycle %s: could not persist the failure record", cycle_id)
         raise
@@ -338,6 +358,11 @@ def _run_cycle_stages(trigger: str, today: date, cycle_id: str, stage: dict, bun
     system_prompt = _REVIEW_PROMPT_FILE.read_text(encoding="utf-8")
     user_message = _build_user_message(bundle, observation_only)
 
+    if stage["calls"] >= _MAX_DAILY_MODEL_CALLS:
+        logger.warning("Learning cycle %s: daily model-call budget (%d) already spent — not calling the model",
+                       cycle_id, _MAX_DAILY_MODEL_CALLS)
+        return {"cycle": cycle_id, "status": "budget_exhausted", "model_calls": stage["calls"]}
+
     stage["name"] = "model_call"
     secrets = load_secrets()
     api_key = secrets.get("FoundryApiKey")
@@ -345,6 +370,7 @@ def _run_cycle_stages(trigger: str, today: date, cycle_id: str, stage: dict, bun
     if not client.ready:
         raise RuntimeError("FoundryClient not ready for the Learning Loop reviewer")
 
+    stage["calls"] += 1  # counted BEFORE the call: a call that errors mid-stream may still be billed
     raw = client.complete(system=system_prompt, user_message=user_message,
                           max_tokens=_max_tokens(), temperature=_TEMPERATURE)
 
@@ -362,9 +388,18 @@ def _run_cycle_stages(trigger: str, today: date, cycle_id: str, stage: dict, bun
         # exact error. The contract is unchanged: the FINAL output must still validate in full, nothing is
         # partially accepted, and a second failure fails the cycle exactly as before.
         first_errors = result["errors"]
+        if stage["calls"] >= _MAX_DAILY_MODEL_CALLS:
+            logger.error("Learning cycle %s failed validation; repair skipped (daily model-call budget %d spent)",
+                         cycle_id, _MAX_DAILY_MODEL_CALLS)
+            _persist_failed_cycle(cycle_id, trigger, bundle,
+                                  "; ".join(first_errors) + " || repair skipped: daily model-call budget reached",
+                                  raw_output=raw, attempt=stage["attempt"], model_calls=stage["calls"])
+            return {"cycle": cycle_id, "status": "failed_validation", "errors": first_errors,
+                    "repair_skipped": "budget"}
         logger.warning("Learning cycle %s: first output failed validation (%d errors) — one repair round",
                        cycle_id, len(first_errors))
         stage["name"] = "repair_call"
+        stage["calls"] += 1
         raw2 = client.complete(system=system_prompt,
                                user_message=_build_repair_message(user_message, raw, first_errors),
                                max_tokens=_max_tokens(), temperature=_TEMPERATURE)
@@ -375,13 +410,13 @@ def _run_cycle_stages(trigger: str, today: date, cycle_id: str, stage: dict, bun
             summary = "; ".join(result2["errors"]) + " || before repair: " + "; ".join(first_errors)
             _persist_failed_cycle(cycle_id, trigger, bundle, summary,
                                   raw_output=f"--- first output ---\n{raw}\n--- after repair ---\n{raw2}",
-                                  attempt=stage["attempt"])
+                                  attempt=stage["attempt"], model_calls=stage["calls"])
             return {"cycle": cycle_id, "status": "failed_validation", "errors": result2["errors"],
                     "errors_before_repair": first_errors}
         raw, result, repaired_from = raw2, result2, first_errors
 
     _persist_cycle(cycle_id, trigger, bundle, result["parsed"], raw_output=raw, repaired_from=repaired_from,
-                   attempt=stage["attempt"])
+                   attempt=stage["attempt"], model_calls=stage["calls"])
     logger.info(
         "Learning cycle %s completed: mode=%s proposals=%d",
         cycle_id, result["parsed"].get("mode"), len(result["parsed"].get("proposals", [])),

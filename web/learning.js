@@ -223,7 +223,8 @@
       `<th>Model</th><th>Mode</th><th class="r">Proposals</th><th>Error</th></tr></thead><tbody>` +
       cycles.map((c) => `<tr><td class="mono">${esc(c.RowKey)}</td><td>${esc(c.trigger || "")}</td><td>${statusWord(c.status)}` +
         `${c.repaired ? ` <span class="lr-warn" title="${esc(c.repair_errors || "")}">· repaired</span>` : ""}` +
-        `${isNum(c.attempts) && c.attempts > 1 ? `<div class="eg-small eg-muted">attempt ${c.attempts}</div>` : ""}</td>` +
+        `${isNum(c.attempts) && c.attempts > 1 ? `<div class="eg-small eg-muted">attempt ${c.attempts}</div>` : ""}` +
+        `${isNum(c.model_calls) ? `<div class="eg-small eg-muted" title="AI calls spent on this date (cap 3/day)">${c.model_calls}/3 AI calls</div>` : ""}</td>` +
         `<td>${esc(c.stage || "")}</td><td class="eg-small">${esc(c.model || "")}</td><td>${esc(c.mode || "")}</td>` +
         `<td class="r mono">${esc(c.proposal_count ?? "")}</td><td class="err">${esc(c.error || "")}` +
         `${c.repaired && c.repair_errors ? `<div class="eg-small eg-muted">First output was rejected, then fixed: ${esc(c.repair_errors)}</div>` : ""}</td></tr>`).join("") + `</tbody></table>`

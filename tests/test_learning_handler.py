@@ -206,16 +206,16 @@ def test_failure_record_write_failing_still_reraises_original(monkeypatch):
         lh.run_cycle(trigger="timer", date_str="2026-11-07")
 
 
-def test_already_ran_today_allows_retries_after_failures_up_to_cap(monkeypatch):
+def test_already_ran_today_is_a_model_call_budget(monkeypatch):
     def rows(*rs):
         monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: list(rs))
-    rows({"RowKey": "2026-11-27", "status": "failed_error"})
+    rows({"RowKey": "2026-11-27", "status": "failed_error"})  # crashed before the model: 0 calls
     assert lh.already_ran_today("2026-11-27") is False
-    rows({"RowKey": "2026-11-27", "status": "failed_validation"})  # legacy row, no attempts field = 1
+    rows({"RowKey": "2026-11-27", "status": "failed_validation"})  # legacy row = 1 call
     assert lh.already_ran_today("2026-11-27") is False
-    rows({"RowKey": "2026-11-27", "status": "failed_validation", "attempts": 3})
+    rows({"RowKey": "2026-11-27", "status": "failed_validation", "attempts": 2, "model_calls": 3})
     assert lh.already_ran_today("2026-11-27") is True
-    rows({"RowKey": "2026-11-27", "status": "completed", "attempts": 1})
+    rows({"RowKey": "2026-11-27", "status": "completed", "model_calls": 1})
     assert lh.already_ran_today("2026-11-27") is True
     rows()
     assert lh.already_ran_today("2026-11-27") is False
@@ -290,8 +290,40 @@ def test_second_failure_fails_cycle_with_both_error_sets(monkeypatch):
     assert "first output" in blob["raw_output"] and "after repair" in blob["raw_output"]
 
 
-def test_attempt_number_recorded(monkeypatch):
-    prior = [{"RowKey": "2026-11-27", "status": "failed_validation"}]
+def test_attempt_and_cumulative_calls_recorded(monkeypatch):
+    prior = [{"RowKey": "2026-11-27", "status": "failed_validation"}]  # the real 2026-11-27 row: 1 call
     _, upserted, _ = _patch_seq(monkeypatch, [_valid_doc()], prior_rows=prior)
     lh.run_cycle(trigger="manual", date_str="2026-11-27")
-    assert upserted["LearningCycles"][-1]["attempts"] == 2
+    row = upserted["LearningCycles"][-1]
+    assert row["attempts"] == 2 and row["model_calls"] == 2
+
+
+def test_repair_skipped_when_it_would_exceed_daily_budget(monkeypatch):
+    bad = json.dumps({"narrative": "ok", "mode": "full", "proposals": [{"id": "AMD-2026-11-27", "class": 0}]})
+    prior = [{"RowKey": "2026-11-27", "status": "failed_validation", "attempts": 2, "model_calls": 2}]
+    _, upserted, client = _patch_seq(monkeypatch, [bad, _valid_doc()], prior_rows=prior)
+    result = lh.run_cycle(trigger="manual", date_str="2026-11-27")
+    assert len(client.calls) == 1  # the 3rd call of the day was the first answer; no 4th (repair)
+    assert result["status"] == "failed_validation" and result["repair_skipped"] == "budget"
+    row = upserted["LearningCycles"][-1]
+    assert row["model_calls"] == 3 and "budget" in row["error"]
+
+
+def test_no_model_call_once_budget_spent(monkeypatch):
+    prior = [{"RowKey": "2026-12-05", "status": "failed_validation", "attempts": 2, "model_calls": 3}]
+    _, upserted, client = _patch_seq(monkeypatch, [_valid_doc()], prior_rows=prior)
+    result = lh.run_cycle(trigger="timer", date_str="2026-12-05")
+    assert result["status"] == "budget_exhausted" and client.calls == []
+    assert upserted["LearningCycles"] == []
+
+
+def test_unreadable_usage_allows_one_call_and_no_repair(monkeypatch):
+    bad = json.dumps({"narrative": "ok", "mode": "full", "proposals": [{"id": "AMD-2026-11-27", "class": 0}]})
+    _, _, client = _patch_seq(monkeypatch, [bad, _valid_doc()])
+
+    def boom(table, flt=None):
+        raise OSError("table down")
+
+    monkeypatch.setattr(lh, "query_entities", boom)
+    result = lh.run_cycle(trigger="manual", date_str="2026-11-27")
+    assert len(client.calls) == 1 and result.get("repair_skipped") == "budget"
