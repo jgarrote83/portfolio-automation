@@ -36,8 +36,8 @@ param c5RealignSasUrl string
 @description('EasyGrid Controls card allowlist: comma-separated SWA userIds (from /.auth/me AFTER signing in — NOT Entra object ids). Empty = nobody may use the controls (fail closed).')
 param easygridAdminIds string = ''
 
-@description('Learning Loop rollout phase (spec §11): 1 = dry-run (no tab), 2 = tab read-only, 3 = full loop (decisions + PR mechanics). Ships at 1.')
-param learningPhase string = '1'
+@description('Learning Loop rollout phase (spec §11): 1 = dry-run, 2 = read-only, 3 = full loop (decisions + PR mechanics). The Improvement tab is visible at every phase since 2026-11-27; the phase only gates decisions/manual runs. Raised to 3 on 2026-11-27 (Jorge, FOLLOWUPS #132).')
+param learningPhase string = '3'
 
 // SWA Free — managed Functions in /api are included.
 // No system-assigned identity: verified against Microsoft Learn (2026-07-11)
