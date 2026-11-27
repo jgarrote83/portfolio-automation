@@ -115,6 +115,8 @@
       renderLeanLegend(data);
       renderTable(data);
       renderAlloc(data);
+      renderMacro(data);
+      renderQuadMap(data);
     } catch (e) {
       if (seq !== loadSeq) return;
       setHtml("pf-asof", "As of —");
@@ -831,6 +833,162 @@
       `<ul class="pf-bars">${rows.map((h) =>
         `<li><span class="lab"><span>${esc(h.ticker)}</span></span><span class="val">${fmtPctU(h.weight_pct)}</span>` +
         `<span class="track"><span class="fill" style="left:0;width:${(h.weight_pct || 0) / maxW * 100}%;background:${PF_COLOR}"></span></span></li>`).join("")}</ul>`;
+  }
+
+  // ---------------------------------------------------------------------------------- macro inputs (Overview)
+  // Plain-language meaning of each tracked series. Labels/units are fallbacks for when the snapshot's
+  // series_meta lacks them; every VALUE, date and stale flag is echoed from data.macro_inputs (the collector's
+  // deterministic `freshness` block) and never re-derived here.
+  const MACRO_INFO = {
+    GDPNOW:       { label: "GDPNow", unit: "%", what: "Atlanta Fed's running estimate of this quarter's real GDP growth (annualised). Its within-quarter vintage trend sets the growth axis." },
+    CPILFESL:     { label: "Core CPI", unit: "index", what: "Consumer prices excluding food and energy (index level, monthly). Inflation-axis input." },
+    PCEPILFE:     { label: "Core PCE", unit: "index", what: "The Fed's preferred inflation gauge, ex food and energy (index level, monthly). Inflation-axis input." },
+    CPIAUCSL:     { label: "Headline CPI", unit: "index", what: "All-items consumer prices (index level, monthly)." },
+    PCEPI:        { label: "Headline PCE", unit: "index", what: "All-items PCE prices (index level, monthly)." },
+    DFF:          { label: "Fed funds (effective)", unit: "%", what: "The overnight policy rate actually in force." },
+    DGS2:         { label: "2-year Treasury", unit: "%", what: "Market's expected path for policy rates; its 20-day change feeds the policy stance when no fresh manual read exists." },
+    DFII10:       { label: "10-year real yield", unit: "%", what: "Yield after expected inflation (TIPS). Higher pressures long-duration assets and gold." },
+    DCOILWTICO:   { label: "WTI crude", unit: "$", what: "US oil benchmark; energy-price input to the inflation picture." },
+    DCOILBRENTEU: { label: "Brent crude", unit: "$", what: "Global oil benchmark." },
+    DTWEXBGS:     { label: "Broad US dollar", unit: "index", what: "Trade-weighted dollar index. A stronger dollar weighs on commodities and international assets." },
+    T5YIE:        { label: "5-year breakeven", unit: "%", what: "Market-implied inflation over 5 years. Describe-only: never sets the inflation direction." },
+    T5YIFR:       { label: "5y5y forward inflation", unit: "%", what: "Market-implied inflation 5–10 years out; long-run expectations anchor. Describe-only." },
+    T10YIE:       { label: "10-year breakeven", unit: "%", what: "Market-implied inflation over 10 years. Describe-only." },
+    BAMLH0A0HYM2: { label: "High-yield spread (OAS)", unit: "%", what: "Extra yield on junk bonds over Treasuries — a credit-stress gauge. Widening = risk-off." },
+  };
+
+  function fmtMacroVal(v, unit) {
+    if (!isNum(v)) return "—";
+    if (unit === "%") return `${v.toFixed(2)}%`;
+    if (unit === "$") return `$${v.toFixed(2)}`;
+    return v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  }
+  function fmtMacroDelta(d, unit) {
+    if (!isNum(d)) return "—";
+    const r = Math.round(d * 1000) / 1000;
+    if (r === 0) return "0";
+    const body = Math.abs(r).toFixed(unit === "%" ? 2 : 2);
+    return `${r > 0 ? "+" : "−"}${unit === "$" ? "$" : ""}${body}${unit === "%" ? "pp" : ""}`;
+  }
+
+  function axisChip(label, a) {
+    if (!a) return "";
+    const main = a.direction || a.stance;
+    if (!main) return "";
+    const bits = [];
+    if (a.confidence) bits.push(esc(a.confidence));
+    if (isNum(a.confidence_damped) && a.confidence_damped < 1) bits.push(`damped ${a.confidence_damped.toFixed(2)}`);
+    if (isNum(a.bridge_disagreement_score) && a.bridge_disagreement_score > 0) bits.push(`bridge disagrees ${a.bridge_disagreement_score}`);
+    const title = a.basis ? ` title="basis: ${esc(a.basis)}${a.as_of ? `, as of ${esc(a.as_of)}` : ""}"` : "";
+    return `<span class="eg-chip pf-axis-chip"${title}>${label}: <strong>${esc(main)}</strong>${bits.length ? ` <span class="eg-muted">(${bits.join(", ")})</span>` : ""}</span>`;
+  }
+
+  function renderMacro(data) {
+    const tbl = document.getElementById("pf-macro-table");
+    const axesEl = document.getElementById("pf-macro-axes");
+    const note = document.getElementById("pf-macro-note");
+    const mi = data.macro_inputs;
+    if (!mi || !mi.available || !(mi.series || []).length) {
+      tbl.innerHTML = `<p class="eg-muted">The latest snapshot has no data-freshness table.</p>`;
+      axesEl.innerHTML = ""; note.textContent = "";
+      return;
+    }
+    const ax = mi.axes || {};
+    axesEl.innerHTML = axisChip("Growth", ax.growth_axis) + axisChip("Inflation", ax.inflation_axis) + axisChip("Policy", ax.policy_axis);
+    const staleN = mi.series.filter((r) => r.stale === true).length;
+    const rows = mi.series.map((r) => {
+      const info = MACRO_INFO[r.id] || {};
+      const unit = r.unit || info.unit || "";
+      const label = info.label || r.name || r.id;
+      const conv = r.convention === "vintage_date" ? "vintage date" : (r.convention === "observation_date" ? "observation date" : (r.convention || ""));
+      const status = r.stale === true
+        ? `<span class="pf-stale">⚠ Stale</span>`
+        : (r.stale === false ? `<span class="pf-fresh">✓ Fresh</span>` : `<span class="eg-muted">—</span>`);
+      const missing = r.value == null ? ` <span class="pf-stale">missing</span>` : "";
+      return `<tr class="${r.stale === true ? "is-stale" : ""}">` +
+        `<td><strong>${esc(label)}</strong><span class="sid">${esc(r.id)}</span></td>` +
+        `<td class="what">${esc(info.what || r.name || "")}</td>` +
+        `<td class="r mono">${fmtMacroVal(r.value, unit)}${missing}</td>` +
+        `<td class="mono">${esc(r.as_of || "—")}<span class="sid">${esc(conv)}</span></td>` +
+        `<td class="r mono">${isNum(r.days_stale) ? `${r.days_stale}d` : "—"}<span class="sid">limit ${isNum(r.threshold_days) ? r.threshold_days + "d" : "—"}</span></td>` +
+        `<td>${status}</td>` +
+        `<td class="r mono">${fmtMacroDelta(r.delta, unit)}${r.new_print ? `<span class="pf-newprint" title="Value or as-of date changed since ${esc(mi.prior_date || "the prior snapshot")}">new print</span>` : ""}</td>` +
+        `</tr>`;
+    }).join("");
+    tbl.innerHTML = `<table class="eg-table pf-macro-table"><thead><tr><th>Input</th><th>What it tells us</th><th class="r">Value</th>` +
+      `<th>As of</th><th class="r">Age</th><th>Status</th><th class="r">Change vs ${esc(mi.prior_date || "prior")}</th></tr></thead><tbody>${rows}</tbody></table>`;
+    note.innerHTML = `${staleN ? `<strong class="pf-stale">${staleN} stale input${staleN === 1 ? "" : "s"}.</strong> ` : "All inputs within their freshness limit. "}` +
+      `Age = days since the as-of date; GDPNow is dated by its newest vintage, everything else by observation date. ` +
+      `Monthly CPI/PCE are index levels, not year-over-year rates. Hover an axis chip for its basis.`;
+  }
+
+  // ------------------------------------------------------------------------------- quadrant map (Overview)
+  // The fixed Quadrant Reference legend (identical in every daily report, src/config/project-instructions.md)
+  // joined with data.quadrant_roster: the live roster per quadrant and Table A/B figures, all echoed.
+  const QREF = {
+    Q1: { growth: "Rising",  inflation: "Falling", best: "US/global equities (esp. growth/tech), credit, EM", hurt: "Commodities, gold, cash" },
+    Q2: { growth: "Rising",  inflation: "Rising",  best: "Commodities, energy, materials, industrials, EM, TIPS", hurt: "Long bonds, defensive equity" },
+    Q3: { growth: "Falling", inflation: "Rising",  best: "Gold, commodities, TIPS, energy, defensive sectors", hurt: "Growth equity, long bonds" },
+    Q4: { growth: "Falling", inflation: "Falling", best: "Long Treasuries, US dollar cash, defensive equity", hurt: "Commodities, EM, cyclicals" },
+  };
+  const dirArrow = (d) => d === "Rising" ? "▲ Rising" : "▼ Falling";
+  const roleLabel = (r) => r ? String(r).replace(/_/g, " ") : "";
+
+  function renderQuadMap(data) {
+    const el = document.getElementById("pf-quadmap-table");
+    const note = document.getElementById("pf-quadmap-note");
+    const qr = data.quadrant_roster;
+    const series = data.series || [];
+    const fav = lastWhere(series, (p) => p.favored_bucket && p.favored_bucket.length);
+    const favSet = new Set(fav ? fav.favored_bucket : []);
+    const has = !!(qr && qr.available);
+    const rows = QUADS.map((q) => {
+      const ref = QREF[q];
+      const d = has ? qr.quadrants[q] || {} : {};
+      const tickers = (d.members || []).map((m) => {
+        const held = isNum(m.held_pct) && m.held_pct > 0;
+        const title = `${m.ticker}${m.role ? ` — ${roleLabel(m.role)}` : ""}${m.switched_from ? ` (auto-switched from ${m.switched_from})` : ""}` +
+          `${held ? `, ${m.held_pct.toFixed(2)}% of equity` : ", not held"}`;
+        return `<span class="pf-tk${held ? "" : " not-held"}" style="--q:${QCOLOR[q]}" title="${esc(title)}">` +
+          `<span class="t">${esc(m.ticker)}${m.switched_from ? ` <span class="sw">↺</span>` : ""}</span>` +
+          (m.role ? `<span class="r">${esc(roleLabel(m.role))}</span>` : "") +
+          `<span class="h">${held ? `${m.held_pct.toFixed(1)}%` : "not held"}</span></span>`;
+      }).join("");
+      const cur = d.current_pct, rp = d.reference_pct;
+      const gap = isNum(cur) && isNum(rp) ? cur - rp : null;
+      return `<tr class="${favSet.has(q) ? "favored" : ""}" style="--q:${QCOLOR[q]}">` +
+        `<td><span class="qname"><span class="pf-swatch" style="background:${QCOLOR[q]}"></span>${QLABEL[q]}</span>` +
+        `${favSet.has(q) ? `<span class="pf-badge-fav">favored now</span>` : ""}</td>` +
+        `<td class="pf-dir">${dirArrow(ref.growth)}</td><td class="pf-dir">${dirArrow(ref.inflation)}</td>` +
+        `<td class="assets">${ref.best}</td><td class="assets">${ref.hurt}</td>` +
+        `<td>${tickers ? `<div class="pf-tickers">${tickers}</div>` : `<span class="eg-muted">—</span>`}</td>` +
+        `<td class="r mono">${fmtPctU(cur)}</td><td class="r mono">${fmtPctU(rp)}</td>` +
+        `<td class="r mono ${cls(gap)}">${fmtPp(gap)}</td>` +
+        `<td class="r mono">${fmtPctU(d.coverage_pct)}</td></tr>`;
+    });
+    const extras = has ? Object.values(qr.extras || {}).map((x) => {
+      const gap = isNum(x.current_pct) && isNum(x.reference_pct) ? x.current_pct - x.reference_pct : null;
+      return `<tr class="extra"><td colspan="6">${esc(x.label)}</td><td class="r mono">${fmtPctU(x.current_pct)}</td>` +
+        `<td class="r mono">${fmtPctU(x.reference_pct)}</td><td class="r mono ${cls(gap)}">${fmtPp(gap)}</td><td class="r mono">—</td></tr>`;
+    }) : [];
+    el.innerHTML = `<table class="eg-table pf-quadmap-table"><thead><tr><th>Quadrant</th><th>Growth</th><th>Inflation</th>` +
+      `<th>Best assets</th><th>Hurt assets</th><th>Tickers (role · held % of equity)</th>` +
+      `<th class="r" title="Table A Current: where the dollars sit, each name counted once">Current</th>` +
+      `<th class="r" title="Table A Reference: the deterministic target">Reference</th>` +
+      `<th class="r">Gap</th>` +
+      `<th class="r" title="Table B: every quadrant a held name's role covers; not additive to 100%">Coverage</th>` +
+      `</tr></thead><tbody>${rows.join("")}${extras.join("")}</tbody></table>`;
+    const bits = [];
+    if (!has) bits.push("Roster and allocation figures are unavailable in the latest snapshot; showing the fixed quadrant legend only.");
+    else {
+      bits.push(qr.roster_basis === "effective"
+        ? "Tickers are each role's effective pick; ↺ marks an auto-switched incumbent (hover for the config pick it replaced)."
+        : "Tickers are each role's config pick (no role-selection data in the snapshot).");
+      bits.push("A name that serves two quadrants (e.g. GLD, VDE, XLP) appears in both.");
+      bits.push("Current/Reference count each dollar once (rows sum to ~100% with the extra rows); Coverage counts a name in every quadrant it serves, so it does not.");
+      bits.push("International is rotation-governed, not a quadrant.");
+    }
+    note.textContent = bits.join(" ");
   }
 
   // ------------------------------------------------------------------------------------------------ sub-tabs

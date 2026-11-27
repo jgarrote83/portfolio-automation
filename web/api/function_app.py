@@ -977,6 +977,151 @@ def _attach_quadrant_accountability(payload: dict, snap: dict | None) -> None:
         payload["quadrant_accountability"] = {"available": False}
 
 
+_MACRO_AXIS_KEYS = ("direction", "confidence", "confidence_damped", "basis", "as_of", "stance",
+                    "bridge_disagreement_score")
+
+
+def _attach_macro_inputs(payload: dict, snap: dict | None) -> None:
+    """Best-effort attach of the latest snapshot's Data-Freshness table (the collector's
+    deterministic ``freshness`` block, the same one the daily report quotes verbatim) for the
+    Performance tab's Overview. Same contract as ``_attach_quadrant_accountability``: an absent or
+    malformed block degrades ``macro_inputs`` to ``{"available": False}`` and never raises.
+
+    Echo only: value / as_of / days_stale / stale / convention / threshold_days come straight from
+    ``freshness``; the prior-day comparison comes from ``series_deltas`` (absent -> None); the name
+    and unit from ``macro.series_meta``. Nothing is re-derived here -- re-deriving GDPNow's as-of
+    date is exactly the flip-flop the deterministic block exists to prevent. The three axis blocks
+    are reduced to a few summary fields for the panel's header."""
+    payload["macro_inputs"] = {"available": False}
+    try:
+        snap = snap or {}
+        fr = snap.get("freshness") or {}
+        fseries = fr.get("series")
+        if not fr.get("available") or not isinstance(fseries, dict) or not fseries:
+            return
+        sd = snap.get("series_deltas") or {}
+        dseries = (sd.get("series") or {}) if sd.get("available") else {}
+        meta = ((snap.get("macro") or {}).get("series_meta")) or {}
+        rows = []
+        for sid, f in fseries.items():
+            if not isinstance(f, dict):
+                continue
+            d = dseries.get(sid) if isinstance(dseries.get(sid), dict) else {}
+            m = meta.get(sid) if isinstance(meta.get(sid), dict) else {}
+            rows.append({
+                "id": sid,
+                "name": m.get("name"),
+                "unit": m.get("unit"),
+                "value": f.get("value"),
+                "as_of": f.get("as_of"),
+                "days_stale": f.get("days_stale"),
+                "stale": f.get("stale"),
+                "convention": f.get("convention"),
+                "threshold_days": f.get("threshold_days"),
+                "prior_value": d.get("prior_value"),
+                "delta": d.get("delta"),
+                "new_print": d.get("new_print"),
+            })
+        axes = {}
+        for k in ("growth_axis", "inflation_axis", "policy_axis"):
+            a = snap.get(k)
+            if isinstance(a, dict):
+                axes[k] = {f: a.get(f) for f in _MACRO_AXIS_KEYS if f in a}
+        payload["macro_inputs"] = {
+            "available": True,
+            "prior_date": sd.get("prior_date") if sd.get("available") else None,
+            "series": rows,
+            "axes": axes,
+        }
+    except Exception:  # noqa: BLE001
+        log.exception("macro inputs attach failed (non-fatal)")
+        payload["macro_inputs"] = {"available": False}
+
+
+def _pct_of(v):
+    """A bucket figure as a plain number: the blocks carry either a bare % or a {total_pct|pct} dict."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return v
+    if isinstance(v, dict):
+        for k in ("total_pct", "pct", "pct_of_equity"):
+            x = v.get(k)
+            if isinstance(x, (int, float)) and not isinstance(x, bool):
+                return x
+    return None
+
+
+def _attach_quadrant_roster(payload: dict, snap: dict | None) -> None:
+    """Best-effort attach of the quadrant -> ticker roster for the Performance tab (the report's
+    "Mapping our core roles to quadrants" list, plus Table A/B figures). Never raises; anything
+    missing degrades to ``{"available": False}`` or a ``None`` cell.
+
+    Membership: ``quadrant_config.quadrants`` (published by the collector from QUADRANT_CONCENTRATE,
+    i.e. each role's CONFIG ``selected``) with the snapshot's ``role_selection`` applied, so a role
+    whose ``effective_selected`` differs (an auto-switched incumbent) shows the ticker actually
+    traded, flagged with the config pick it replaced. ``roster_basis`` says which applied.
+    Figures are echoed: ``quadrant_allocation.buckets`` (Table A Current),
+    ``reference_weights.by_quadrant`` (Table A Reference), ``functional_coverage.quadrants``
+    (Table B, not additive). Nothing is re-summed here."""
+    payload["quadrant_roster"] = {"available": False}
+    try:
+        snap = snap or {}
+        qmap = ((payload.get("quadrant_config") or {}).get("quadrants")) or {}
+        if not isinstance(qmap, dict) or not qmap:
+            return
+        roles = ((snap.get("role_selection") or {}).get("roles")) or []
+        by_selected = {}
+        for r in roles if isinstance(roles, list) else []:
+            if isinstance(r, dict) and r.get("selected"):
+                by_selected[str(r["selected"]).upper()] = r
+        qa = snap.get("quadrant_allocation") or {}
+        buckets = (qa.get("buckets") or {}) if qa.get("available", True) else {}
+        ref = ((snap.get("reference_weights") or {}).get("by_quadrant")) or {}
+        fc = snap.get("functional_coverage") or {}
+        fcq = (fc.get("quadrants") or {}) if fc.get("available", True) else {}
+
+        def held_map(q):
+            names = ((fcq.get(q) or {}).get("names")) or []
+            return {str(n.get("ticker")).upper(): n.get("pct") for n in names if isinstance(n, dict)}
+
+        any_role = False
+        quads = {}
+        for q in ("Q1", "Q2", "Q3", "Q4"):
+            held = held_map(q)
+            members = []
+            for t in qmap.get(q) or []:
+                t = str(t).upper()
+                r = by_selected.get(t)
+                eff = str(r.get("effective_selected") or t).upper() if r else t
+                any_role = any_role or bool(r)
+                members.append({
+                    "ticker": eff,
+                    "role": r.get("role_id") if r else None,
+                    "switched_from": t if eff != t else None,
+                    "held_pct": held.get(eff),
+                })
+            quads[q] = {
+                "members": members,
+                "current_pct": _pct_of(buckets.get(q)),
+                "reference_pct": _pct_of(ref.get(q)),
+                "coverage_pct": _pct_of(fcq.get(q)),
+            }
+        extras = {}
+        for k, label in (("intl", "Intl (rotation-governed)"), ("cash_sleeve", "Cash sleeve (cash + SGOV)")):
+            cur, rp = _pct_of(buckets.get(k)), _pct_of(ref.get(k))
+            if cur is not None or rp is not None:
+                extras[k] = {"label": label, "current_pct": cur, "reference_pct": rp}
+        payload["quadrant_roster"] = {
+            "available": True,
+            "as_of": (payload.get("quadrant_config") or {}).get("as_of"),
+            "roster_basis": "effective" if any_role else "config",
+            "quadrants": quads,
+            "extras": extras,
+        }
+    except Exception:  # noqa: BLE001
+        log.exception("quadrant roster attach failed (non-fatal)")
+        payload["quadrant_roster"] = {"available": False}
+
+
 def _holdings_from(positions: list, balances: dict, prices: dict) -> list[dict]:
     """Current holdings valuation rows (shared by the cache + legacy paths)."""
     holdings = []
@@ -1097,6 +1242,8 @@ def performance(req: func.HttpRequest) -> func.HttpResponse:
             }
             _attach_sleeve_series(payload, cutoff_str)
             _attach_quadrant_accountability(payload, snap)
+            _attach_macro_inputs(payload, snap)
+            _attach_quadrant_roster(payload, snap)
             return _json(payload)
 
         # ── Legacy fallback (cache not yet populated): full snapshot scan.
@@ -1165,6 +1312,8 @@ def performance(req: func.HttpRequest) -> func.HttpResponse:
         }
         _attach_sleeve_series(payload, cutoff_str)
         _attach_quadrant_accountability(payload, snap if all_names else None)
+        _attach_macro_inputs(payload, snap if all_names else None)
+        _attach_quadrant_roster(payload, snap if all_names else None)  # no quadrant_config here -> unavailable
         return _json(payload)
     except Exception as e:
         log.exception("performance failed")

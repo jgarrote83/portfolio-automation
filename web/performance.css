@@ -68,6 +68,36 @@
 .pf-link { background: none; border: 0; padding: 0; color: #4f8cff; font: inherit; font-size: 13px; cursor: pointer; align-self: flex-start; }
 .pf-link:hover { text-decoration: underline; }
 
+/* Macro inputs & data freshness (Overview). Status always carries an icon and a word, never colour alone. */
+.pf-macro-table { min-width: 980px; }
+.pf-macro-table td { vertical-align: top; }
+.pf-macro-table .what { color: #c6ccd8; font-size: 13px; max-width: 460px; }
+.pf-macro-table .sid { display: block; color: #9aa3b5; font-size: 12px; font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+.pf-macro-table .mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; white-space: nowrap; }
+.pf-macro-table tr.is-stale td { background: rgba(224, 82, 77, .06); }
+.pf-fresh { color: #7fd69a; font-weight: 600; white-space: nowrap; }
+.pf-stale { color: #ff9a8a; font-weight: 600; white-space: nowrap; }
+.pf-newprint { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid #343b4a; border-radius: 999px; font-size: 11px; color: #c6ccd8; }
+.pf-axis-chip strong { color: #e6e8ee; font-weight: 600; }
+
+/* Quadrants & their tickers (Overview). */
+.pf-quadmap-table { min-width: 1100px; }
+.pf-quadmap-table td { vertical-align: top; }
+.pf-quadmap-table .qname { display: flex; align-items: center; gap: 8px; font-weight: 600; white-space: nowrap; }
+.pf-quadmap-table .assets { font-size: 13px; color: #c6ccd8; max-width: 230px; }
+.pf-quadmap-table tr.favored td { background: #1d2330; }
+.pf-quadmap-table tr.favored td:first-child { box-shadow: inset 3px 0 0 var(--q); }
+.pf-quadmap-table tr.extra td { color: #c6ccd8; font-size: 13px; }
+.pf-dir { white-space: nowrap; font-size: 13px; }
+.pf-tickers { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-tk { display: inline-flex; flex-direction: column; gap: 1px; border: 1px solid #262c38; border-left: 3px solid var(--q); border-radius: 6px; padding: 4px 8px; min-width: 78px; }
+.pf-tk .t { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-weight: 500; color: #e6e8ee; }
+.pf-tk .r { font-size: 11px; color: #9aa3b5; text-align: left; }
+.pf-tk .h { font-size: 11px; font-family: 'IBM Plex Mono', ui-monospace, monospace; color: #c6ccd8; }
+.pf-tk.not-held { opacity: .6; }
+.pf-tk .sw { color: #e0a24d; }
+.pf-badge-fav { font-size: 11px; font-weight: 600; border: 1px solid #4f8cff; color: #9cc0ff; border-radius: 999px; padding: 0 7px; }
+
 /* Lean legend sits inside the chart panel now. */
 .pf .lean-legend { margin: 0; }
 
