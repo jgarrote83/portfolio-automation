@@ -3,10 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Learning &middot; Portfolio Automation</title>
+  <title>Improvement &middot; Portfolio Automation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/easygrid.css" />
+  <link rel="stylesheet" href="/performance.css" />
+  <link rel="stylesheet" href="/learning.css" />
 </head>
-<body>
+<body class="eg pf lr">
   <header class="topnav">
     <strong>Portfolio Automation</strong>
     <nav>
@@ -18,44 +24,104 @@
     </nav>
     <span id="user" class="user"></span>
   </header>
-  <main class="container">
-    <h1>Learning</h1>
-    <p class="muted">Monthly strategy review, proposed from the graded record. The reviewer proposes; you decide — every applied change is a merged GitHub PR.</p>
 
-    <div id="readonly-banner" class="banner" style="display:none">
-      Read-only phase — proposals and history are visible, but decisions are not open yet.
+  <main class="eg-main pf-main">
+    <div class="eg-head">
+      <div>
+        <h1>Improvement</h1>
+        <p>The system reviewing itself: monthly conclusions from the graded record, the rule changes it proposes, and whether the changes worked.</p>
+      </div>
+      <div class="pf-headctl">
+        <span class="eg-chip" id="lr-phase">Phase …</span>
+        <span class="eg-chip" id="lr-model">Reviewer …</span>
+        <span class="eg-chip" id="lr-next">Next review …</span>
+        <button type="button" class="eg-btn" id="run-now" hidden>Run review now</button>
+      </div>
     </div>
 
-    <section>
-      <h2>Pending</h2>
-      <table id="pending">
-        <thead>
-          <tr><th>#</th><th>Change</th><th>Type</th><th>What the data shows</th><th>Decision</th></tr>
-        </thead>
-        <tbody><tr><td colspan="5" class="muted">Loading…</td></tr></tbody>
-      </table>
+    <p class="eg-error" id="lr-error" role="alert" hidden></p>
+    <p class="pf-warn" id="lr-banner" hidden></p>
+    <p class="eg-small eg-muted" id="run-status" role="status"></p>
+
+    <section aria-label="Key numbers" class="eg-keys pf-keys" id="lr-keys"></section>
+
+    <div role="tablist" aria-label="Improvement views" class="pf-tabs" id="lr-tabs">
+      <button type="button" role="tab" id="tab-btn-conclusions" aria-controls="tab-conclusions" aria-selected="true" data-tab="conclusions">Conclusions</button>
+      <button type="button" role="tab" id="tab-btn-actions" aria-controls="tab-actions" aria-selected="false" tabindex="-1" data-tab="actions">Action items <span class="lr-count" id="lr-actions-count"></span></button>
+      <button type="button" role="tab" id="tab-btn-changes" aria-controls="tab-changes" aria-selected="false" tabindex="-1" data-tab="changes">Changes &amp; grades</button>
+      <button type="button" role="tab" id="tab-btn-feedback" aria-controls="tab-feedback" aria-selected="false" tabindex="-1" data-tab="feedback">Daily feedback</button>
+      <button type="button" role="tab" id="tab-btn-health" aria-controls="tab-health" aria-selected="false" tabindex="-1" data-tab="health">Run health</button>
+    </div>
+
+    <!-- Conclusions -->
+    <section role="tabpanel" id="tab-conclusions" aria-labelledby="tab-btn-conclusions" class="pf-panel">
+      <div class="pf-grid">
+        <section class="eg-panel pf-main-col" id="lr-latest"></section>
+        <aside class="pf-rail">
+          <section class="eg-panel">
+            <h3>How the loop works</h3>
+            <ol class="pf-notes eg-small">
+              <li><strong>Every day</strong> the system grades its own past calls (hit rate vs SPY) and every time it overrode the reference allocation (did disagreeing beat obeying).</li>
+              <li><strong>First Saturday of each month</strong> a reviewer reads 35 days of reports plus all graded records and writes conclusions and up to 3 proposed rule changes.</li>
+              <li><strong>You decide.</strong> An approved change becomes a GitHub pull request; nothing changes until you merge it.</li>
+              <li><strong>Each change grades itself</strong> on its review date against the measurable test it was proposed with. Failed changes must be reverted or re-justified at the next review.</li>
+            </ol>
+          </section>
+        </aside>
+      </div>
+      <section class="eg-panel">
+        <h2>Earlier reviews</h2>
+        <div id="lr-earlier"></div>
+      </section>
     </section>
 
-    <section>
-      <h2>Run</h2>
-      <p id="run-narrative" class="muted">Loading…</p>
-      <p id="run-stats" class="muted"></p>
-      <div class="decision-row">
-        <button id="run-now" class="btn primary" style="display:none">Run review now</button>
-        <span id="run-status" class="muted"></span>
+    <!-- Action items -->
+    <section role="tabpanel" id="tab-actions" aria-labelledby="tab-btn-actions" class="pf-panel" hidden>
+      <section class="eg-panel">
+        <div>
+          <h2>Action items</h2>
+          <p class="eg-small eg-muted pf-sub">Proposed changes waiting for your decision. Each shows the evidence, the expected effect, and the test it will be graded against.</p>
+        </div>
+        <div id="lr-pending" class="lr-cards"></div>
+      </section>
+    </section>
+
+    <!-- Changes & grades -->
+    <section role="tabpanel" id="tab-changes" aria-labelledby="tab-btn-changes" class="pf-panel" hidden>
+      <section class="eg-panel">
+        <div>
+          <h2>Changes &amp; grades</h2>
+          <p class="eg-small eg-muted pf-sub">Every decided proposal. Applied changes are graded automatically on their review date: ✓ passed its own test, ✗ failed it (must be reverted or re-justified).</p>
+        </div>
+        <div class="eg-table-wrap" id="lr-history"></div>
+      </section>
+    </section>
+
+    <!-- Daily feedback -->
+    <section role="tabpanel" id="tab-feedback" aria-labelledby="tab-btn-feedback" class="pf-panel" hidden>
+      <p class="eg-small eg-muted" id="lr-fb-asof"></p>
+      <div class="pf-grid lr-grid2">
+        <section class="eg-panel" id="lr-fb-calls"></section>
+        <section class="eg-panel" id="lr-fb-overrides"></section>
+      </div>
+      <div class="pf-grid lr-grid2">
+        <section class="eg-panel" id="lr-fb-perf"></section>
+        <section class="eg-panel" id="lr-fb-regime"></section>
       </div>
     </section>
 
-    <section>
-      <h2>History</h2>
-      <table id="history">
-        <thead>
-          <tr><th>Cycle</th><th>Change</th><th>Type</th><th>Decision</th><th>Reason</th><th>PR</th><th>Grade</th></tr>
-        </thead>
-        <tbody><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
-      </table>
+    <!-- Run health -->
+    <section role="tabpanel" id="tab-health" aria-labelledby="tab-btn-health" class="pf-panel" hidden>
+      <section class="eg-panel">
+        <div>
+          <h2>Review runs</h2>
+          <p class="eg-small eg-muted pf-sub">Every monthly or manual review, including failures, so a broken loop is visible instead of silent.</p>
+        </div>
+        <div class="eg-table-wrap" id="lr-cycles"></div>
+      </section>
     </section>
   </main>
+
   <script src="/app.js" defer></script>
   <script src="/learning.js" defer></script>
 </body>

@@ -1,0 +1,41 @@
+/* Improvement tab (learning.html) — builds on easygrid.css + performance.css (panels, keys, sub-tabs, rails). */
+.lr .lr-count:not(:empty) { display: inline-block; margin-left: 6px; min-width: 20px; padding: 0 6px; border-radius: 999px; background: #4f8cff; color: #fff; font-size: 12px; text-align: center; }
+.lr .lr-grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lr .narrative { white-space: pre-wrap; margin: 0; color: #e6e8ee; line-height: 1.6; font-size: 15px; }
+.lr .meta { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: #9aa3b5; }
+.lr .meta strong { color: #c6ccd8; font-weight: 500; }
+
+.lr-cards { display: flex; flex-direction: column; gap: 14px; }
+.lr-card { border: 1px solid #262c38; border-left: 3px solid var(--c, #4f8cff); border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; }
+.lr-card .top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.lr-card h3 { font-size: 16px; }
+.lr-card .data { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 13px; color: #c6ccd8; }
+.lr-card dl { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 14px; }
+.lr-card dt { color: #9aa3b5; }
+.lr-card dd { margin: 0; color: #e6e8ee; }
+.lr-card ul { margin: 0; padding-left: 18px; color: #c6ccd8; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+.lr-card details summary { cursor: pointer; color: #4f8cff; font-size: 13px; }
+.lr-card pre { margin: 8px 0 0; background: #0f1115; border: 1px solid #262c38; border-radius: 8px; padding: 10px 12px; overflow-x: auto; font-size: 12px; font-family: 'IBM Plex Mono', ui-monospace, monospace; color: #c6ccd8; white-space: pre; }
+.lr-decide { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lr-decide input { flex: 1 1 240px; min-height: 40px; }
+.lr-decide .approve { background: #1f3a2c; border-color: #2bb673; color: #7fd69a; }
+.lr-decide .reject { border-color: #5c1f1f; color: #ff9a8a; }
+
+.lr-badge { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid #343b4a; color: #c6ccd8; white-space: nowrap; }
+.lr-badge.note { color: #9aa3b5; }
+.lr-badge.small { color: #7fd69a; border-color: #2b5a40; }
+.lr-badge.structural { color: #e0a24d; border-color: #5a4a1a; }
+.lr-ok { color: #7fd69a; font-weight: 600; white-space: nowrap; }
+.lr-bad { color: #ff9a8a; font-weight: 600; white-space: nowrap; }
+.lr-warn { color: #e0c46a; font-weight: 600; white-space: nowrap; }
+.lr .eg-table td { vertical-align: top; }
+.lr .err { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 12px; color: #ff9a8a; word-break: break-word; max-width: 520px; }
+.lr .empty { border: 1px dashed #343b4a; border-radius: 10px; padding: 20px; text-align: center; color: #9aa3b5; }
+
+@media (max-width: 1100px) {
+  .lr .lr-grid2 { grid-template-columns: minmax(0, 1fr); }
+  .lr-card dl { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* No dead gap when there is no run status to show. */
+.lr #run-status:empty { display: none; }

@@ -502,6 +502,63 @@ def learning_proposals(req: func.HttpRequest) -> func.HttpResponse:
     })
 
 
+_FEEDBACK_BLOCKS = ("performance", "track_record", "override_record", "quadrant_performance")
+_AMENDMENT_FIELDS = ("proposal_id", "recommended_at", "sleeve", "falsifier", "falsifier_check", "review_by",
+                     "outcome_status", "resolved_correct", "metric_value", "metric_baseline", "grade_note",
+                     "graded_at")
+
+
+def _learning_feedback_payload(snap: dict | None, snap_date: str | None, amendment_rows: list) -> dict:
+    """Pure body of GET /api/learning/feedback: the daily self-grading blocks from the latest snapshot
+    (echoed, never recomputed) plus every Learning Loop amendment row with its mechanical grade."""
+    snap = snap or {}
+    blocks = {k: (snap.get(k) if isinstance(snap.get(k), dict) else None) for k in _FEEDBACK_BLOCKS}
+    amendments = []
+    for r in amendment_rows or []:
+        if not isinstance(r, dict) or r.get("layer") != "amendment":
+            continue
+        a = {f: r.get(f) for f in _AMENDMENT_FIELDS}
+        a["id"] = r.get("RowKey")
+        if isinstance(a.get("falsifier_check"), str) and a["falsifier_check"]:
+            try:
+                a["falsifier_check"] = json.loads(a["falsifier_check"])
+            except ValueError:
+                pass
+        amendments.append(a)
+    amendments.sort(key=lambda a: str(a.get("recommended_at") or ""), reverse=True)
+    graded = [a for a in amendments if a.get("outcome_status") in ("resolved_correct", "resolved_wrong")]
+    return {
+        "as_of": snap_date,
+        **blocks,
+        "amendments": amendments,
+        "amendment_grades": {
+            "applied": len(amendments),
+            "graded": len(graded),
+            "passed": sum(1 for a in graded if a["outcome_status"] == "resolved_correct"),
+            "failed": sum(1 for a in graded if a["outcome_status"] == "resolved_wrong"),
+            "ungradable": sum(1 for a in amendments if a.get("outcome_status") == "ungradable"),
+        },
+    }
+
+
+@app.route(route="learning/feedback", methods=["GET"])
+def learning_feedback(req: func.HttpRequest) -> func.HttpResponse:
+    """Improvement tab's read-only data: daily feedback blocks + amendment grades. Kept separate from
+    /api/learning/proposals because every page's nav check calls that one; this reads a full snapshot."""
+    try:
+        snap_date, snap = _latest_snapshot()
+    except Exception:  # noqa: BLE001
+        log.exception("learning_feedback: snapshot read failed (non-fatal)")
+        snap_date, snap = None, None
+    try:
+        rows = [dict(e) for e in _tables().get_table_client("OverrideHistory")
+                .query_entities("layer eq 'amendment'")]
+    except Exception:  # noqa: BLE001
+        log.exception("learning_feedback: amendment read failed (non-fatal)")
+        rows = []
+    return _json(_learning_feedback_payload(snap, snap_date, rows))
+
+
 @app.route(route="learning/decision", methods=["POST"])
 def learning_decision(req: func.HttpRequest) -> func.HttpResponse:
     if _learning_phase() < 3:

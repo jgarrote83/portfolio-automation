@@ -35,24 +35,23 @@ async function renderUser() {
   }
 }
 
-/** Learning tab nav link — only rendered when the API reports phase >= 2
- * (FOLLOWUPS #13/#32). Phase 1 ships dry-run only; there is no tab yet. */
+/** "Improvement" nav link (the Learning Loop tab, FOLLOWUPS #13/#32). Shown at every LEARNING_PHASE since
+ * 2026-11-27 — the page itself renders read-only below phase 3, so visibility no longer needs a phase gate.
+ * The GET is still fired from every page: it is what lazily reconciles merged amendment PRs
+ * (_reconcile_approved_prs), which writes the amendment rows the grader later stamps. */
 async function renderLearningNav() {
   const nav = document.querySelector(".topnav nav");
   if (!nav || nav.querySelector("[data-learning-nav]")) return;
+  const a = document.createElement("a");
+  a.href = "/learning.html";
+  a.textContent = "Improvement";
+  a.dataset.learningNav = "1";
+  if (location.pathname.endsWith("/learning.html")) { a.className = "active"; a.setAttribute("aria-current", "page"); }
+  nav.appendChild(a);
   try {
-    const r = await fetch("/api/learning/proposals");
-    if (!r.ok) return;
-    const data = await r.json();
-    if ((data.phase || 0) < 2) return;
-    const a = document.createElement("a");
-    a.href = "/learning.html";
-    a.textContent = "Learning";
-    a.dataset.learningNav = "1";
-    if (location.pathname.endsWith("/learning.html")) a.className = "active";
-    nav.appendChild(a);
+    await fetch("/api/learning/proposals");
   } catch {
-    // Never let a Learning-tab check break navigation on any other page.
+    // Never let the reconcile ping break navigation on any other page.
   }
 }
 
