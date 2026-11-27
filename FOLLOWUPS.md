@@ -663,6 +663,33 @@ wiped them.
 
 ## Open
 
+### 132. Learning Loop never completed a cycle (2026-07-12 → 2026-11-27); fixed, made visible, self-grading built (OPEN until the first live cycle completes and LEARNING_PHASE is raised)
+Branch `fix/20261127-learning-loop-self-improvement`.
+**What was wrong (verified live, App Insights, read-only).** Every monthly `learning_reviewer` run crashed ~1s in:
+`fetch_live_config` requested `config/flex-candidates.json` from GitHub raw — a path that never existed (the file
+is `src/config/`), so `raise_for_status` 404'd in `build_bundle`. Confirmed for 2026-09-05, 10-03, 11-07 (App
+Insights retention starts 2026-08-31; the path was wrong since launch, so July/August failed the same way). The
+timer wrapper caught the exception, so every invocation showed **Succeeded** and `LearningCycles` stayed empty:
+"never ran" looked like "not due yet". The ORB Phase 0 inventory had noticed the wrong path (finding 8, R6) but
+could not verify it offline. `LEARNING_PHASE` was still `1`, so nothing was visible either way.
+**Done on the branch:**
+- Path removed (not corrected) per R6 from `LIVE_CONFIG_FILES`, the allowlist, the reviewer instructions, the spec
+  and the test. Guard test: every live-config/allowlist path must exist in the repo.
+- Crashes are recorded: `run_cycle` writes a `failed_error` LearningCycles row + blob (stage, error), then
+  re-raises; the timer no longer swallows it (a crash is a Failed invocation). `already_ran_today` ignores
+  `failed_error` so a fix can be verified the same day.
+- **#38 built** (no longer data-gated): `falsifier_check` contract + `learning/metrics.py` menu +
+  `learning/grader.py` stamping amendments at `review_by` in the collector. See #38.
+- The bundle now carries `track_record` and `override_record` (the reviewer previously saw only raw rows).
+- **Improvement tab** (`web/learning.*`): conclusions, action items, changes & grades, daily feedback, run health;
+  always in the nav (decisions still need phase 3). New read-only `GET /api/learning/feedback`.
+**Still open (Jorge's decisions — production, all inside `rg-portfolio-automation-prod`):**
+1. Merge + deploy (function code + SWA).
+2. One manual cycle (`POST /api/learning/run`) to verify end-to-end instead of waiting for Saturday 2026-12-05.
+3. `LEARNING_PHASE` 1 → 3 (`infra/modules/staticwebapp.bicep` default + live app setting — both, per the
+   reverse-trap lesson). Phase 2 can be skipped: the tab is already visible read-only at phase 1.
+4. #40 reviewer upgrade: the Foundry resource has only `claude-sonnet-4-6` deployed (checked 2026-11-27).
+
 ### 131. C5's first order expired unfilled (paper market-on-close); engine switched to a near-close market order (OPEN until the re-align fills)
 **What happened (2026-10-19, C5's first live day).**
 - The engine behaved as designed: the decision was for 2026-09-30 → SSO, and the pending re-align was honoured at 00:00 ET. Exactly
@@ -3103,7 +3130,12 @@ proposal touching `sleeve-roles.json`'s hysteresis or intl-ladder values can eve
 schema validation (`docs/specs/Learning_Loop_v1.0.md` §6/§12 point 5). No special-case
 code was needed — the same bar every other class-2 parameter proposal must clear.
 
-### 38. Mechanical amendment grader (LOW — data-gated, deferred until ≥5 amendments applied)
+### 38. Mechanical amendment grader — ✅ BUILT 2026-11-27 (#132, branch `fix/20261127-learning-loop-self-improvement`); was: LOW — data-gated, deferred until ≥5 amendments applied
+**Built ahead of the ≥5-amendment gate** because the gate was about having data to grade, and without the grader the
+loop could not be called self-improving at all. Shape as built: a class 1-2 proposal must carry `falsifier_check`
+`{metric, comparator, threshold, baseline}`; `metric` must be on the cycle's `gradable_metrics` menu (numeric leaves
+of `performance`/`track_record`/`override_record`/`quadrant_performance`); `learning/grader.py` stamps
+`resolved_correct`/`resolved_wrong`/`ungradable` on the first collector run on or after `review_by`. Original note:
 Spec §9's third grading function (sibling of `_grade_switch`, per the shape sketched in
 the `regime_suspect` docstring): every applied Learning Loop amendment writes an
 OverrideHistory row (layer `amendment`, `proposal_id`, `falsifier`, `review_by`) with

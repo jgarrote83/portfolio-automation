@@ -175,12 +175,26 @@ not convention).
   regenerates next cycle, never force-applied), then branches, commits, and opens a PR
   with the proposal JSON verbatim in the body. Merge detection is lazy (checked on every
   `GET /api/learning/proposals`, cached ≥10 min) — no webhook in v1. On merge, the
-  proposal flips to `applied` and an OverrideHistory row (layer `amendment`) is written
-  so the loop eventually grades itself (mechanical grader deferred to FOLLOWUPS #38,
-  ≥5 amendments).
-- **Learning tab** (`web/learning.html`/`.js`) — nav entry rendered ONLY when
-  `GET /api/learning/proposals` reports `LEARNING_PHASE >= 2` (`app.js::renderLearningNav`).
-  Decision buttons render only at phase 3. **3-phase rollout** (`LEARNING_PHASE` app
+  proposal flips to `applied` and an OverrideHistory row (layer `amendment`) is written,
+  carrying the proposal's `falsifier_check`.
+- **Self-grading (FOLLOWUPS #38, built 2026-11-27).** Class 1-2 proposals must carry
+  `falsifier_check = {metric, comparator, threshold, baseline}`; `metric` must be a key of
+  the bundle's `gradable_metrics` (`src/learning/metrics.py`: every numeric leaf of the
+  latest snapshot's `performance`/`track_record`/`override_record`/`quadrant_performance`).
+  `src/learning/grader.py` runs in the daily collector right after the snapshot write and
+  stamps each amendment on the first run on/after `review_by`: `resolved_wrong` (falsifier
+  fired), `resolved_correct`, or `ungradable` (no check / metric unresolved 7 days). The
+  bundle also carries `track_record` + `override_record` (added 2026-11-27).
+- **Failures are recorded, never swallowed (2026-11-27).** Every cycle from launch to
+  2026-11-27 crashed in `build_bundle` (a config path that never existed, 404 from GitHub
+  raw) while the timer logged it and reported Succeeded — FOLLOWUPS #132. `run_cycle` now
+  writes a `failed_error` LearningCycles row (stage + error) and re-raises; the timer does
+  not catch. A test asserts every `LIVE_CONFIG_FILES` path exists in the repo.
+- **Improvement tab** (`web/learning.html`/`.js`/`.css`, formerly "Learning") — always in
+  the nav since 2026-11-27 (`app.js::renderLearningNav`, which still pings
+  `/api/learning/proposals` from every page because that GET reconciles merged PRs).
+  Sub-tabs: Conclusions, Action items, Changes & grades, Daily feedback (new read-only
+  `GET /api/learning/feedback`), Run health. Decision buttons render only at phase 3. **3-phase rollout** (`LEARNING_PHASE` app
   setting, ships `1`): 1 = dry-run (reviewer runs, no tab) → 2 = tab read-only → 3 = full
   loop. `POST /api/learning/decision` and `/run` require the authenticated principal to
   hold the `owner` role (the same role the platform's route rules already enforce), with
@@ -203,7 +217,7 @@ not convention).
 - **TradeHistory**: PK=year-month, RK=trade_id — full lifecycle from recommendation to 30/60/90d outcome. Phase C adds (write-once at recommendation, flex trades) the §7 reasoning enums `primary_trigger`/`thesis_type`/`trigger_evidence`/`catalyst_date`, and (stamped later by the collector at maturity) `price_at_rec`/`spy_at_rec`/`ret_Nd_pct`/`spy_ret_Nd_pct`/`excess_Nd_pp`/`call_correct_Nd`/`outcome_status`. Keys are **lowercase** across analyzer + executor + collector writes — Azure Tables is case-sensitive and upserts MERGE onto one entity (Phase C §9 casing fix).
 - **OverrideHistory**: PK=year-month, RK=`OV-YYYYMMDD-NNN` — one row per override record the analyzer emitted (Phase 4, write-once): `outcome` (accepted/downsized/rejected), `validator_reasons`, `premise_challenged`, `sleeve` (V1_1), `direction`, `magnitude_pp`, `downsized`, `evidence`, `evidence_count`, `falsifier`, `falsifier_date`, `clean_data_only`, `enforced` (Finding-2 band enforcement fired on this sleeve). **Phase 5 (merged 2026-07-05) now STAMPS** `outcome_status`/`resolved_correct` at each record's `falsifier_date`, graded against the reference-path counterfactual ("did disagreeing beat obeying"); the collector maturity pass writes them. Also holds the roster-revision **`sleeve_switch`** / **`intl_leader_rotation`** rows (Task G, RK `SW-…`/`ILR-…`) graded vs the incumbent counterfactual at 30/60/90d, and the **`regime_suspect`** rows (FOLLOWUPS #12 Task C, RK `RS-YYYYMMDD-{bucket}`, one per suspect bucket per report day: `sleeve` = the bucket e.g. `Q3`, `favored_streak`, `streak_excess_pp`, `action` = increased/held/reduced that session — **not yet graded by any stamper**, see `quadrant_performance` above). The Learning Loop (FOLLOWUPS #13/#32) adds the **`amendment`** layer (RK `AMD-{proposal_id}`, written by `web/api` when a proposal's PR merges): `proposal_id`, `sleeve` = the amendment's `target_file`, `falsifier`, `review_by` — grading hooks also null until the mechanical amendment grader (FOLLOWUPS #38) is built.
 - **SleeveSelectionState**: PK=`state`, RK=role_id (or `intl_governance`) — hysteresis streak (`challenger`/`streak`/`selected`) for the `sleeve_selection` scorecard + the intl `leader`/`composite` de-rotation state.
-- **LearningCycles**: PK=year-month, RK=cycle date (`YYYY-MM-DD`) — one row per Learning Loop reviewer run: `trigger` (timer/manual), `status` (completed/failed_validation), `model`, `mode` (full/observation_only), `proposal_count`, `narrative`.
+- **LearningCycles**: PK=year-month, RK=cycle date (`YYYY-MM-DD`) — one row per Learning Loop reviewer run: `trigger` (timer/manual), `status` (completed/failed_validation/failed_error), `stage` (failed_error only: history_read/bundle_build/model_call/validate_persist), `model`, `mode` (full/observation_only), `proposal_count`, `narrative`, `error`.
 - **LearningProposals**: PK=year-month (of its cycle), RK=proposal id (`AMD-YYYY-MM-DD[-N]`) — one row per proposal: `class`, `title`, `change_summary`, `data_summary`, `target_file`, `diff`, `evidence`, `evidence_n`, `expected_effect`, `falsifier`, `review_by`, `spec_draft`/`implementation_brief` (class 3), `re_review_of`/`is_revert`, `diff_base_sha`, and the decision lifecycle: `status` (pending → approved/rejected/stale → applied), `decision`/`decision_reason`/`decided_at`/`decided_by`, `pr_url`/`pr_number`/`pr_last_checked`, `applied_at`.
 
 ## Snapshot analytics blocks (collector pre-computes; analyzer consumes)
