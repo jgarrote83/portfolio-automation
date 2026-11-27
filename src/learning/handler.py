@@ -120,12 +120,22 @@ def _last_completed_cycle_date() -> str | None:
     return max(str(r.get("RowKey") or "") for r in rows)
 
 
-def already_ran_today(cycle_id: str) -> bool:
-    """Rate limit for the manual `/learning_run` trigger (spec §4: 1/day)."""
+_MAX_DAILY_ATTEMPTS = 3
+
+
+def _attempts_so_far(cycle_id: str) -> int:
     rows = query_entities(_CYCLES_TABLE, f"RowKey eq '{cycle_id}'")
-    # A `failed_error` row (infra crash, usually before the model call) does not consume the day's run:
-    # otherwise fixing the cause could not be verified with a same-day manual retry.
-    return any(r.get("status") != "failed_error" for r in rows)
+    return max((int(r.get("attempts") or 1) for r in rows), default=0)
+
+
+def already_ran_today(cycle_id: str) -> bool:
+    """Rate limit for the manual `/learning_run` trigger (spec §4: 1/day). A day with a COMPLETED cycle is
+    done. A day whose attempts all failed may be retried (so a fix can be verified the same day) up to
+    _MAX_DAILY_ATTEMPTS in total — each attempt can cost two model calls with the repair round."""
+    rows = query_entities(_CYCLES_TABLE, f"RowKey eq '{cycle_id}'")
+    if any(r.get("status") == "completed" for r in rows):
+        return True
+    return max((int(r.get("attempts") or 1) for r in rows), default=0) >= _MAX_DAILY_ATTEMPTS
 
 
 def _build_user_message(bundle: dict, observation_only: bool) -> str:
@@ -175,11 +185,30 @@ def _build_user_message(bundle: dict, observation_only: bool) -> str:
     return "\n".join(parts)
 
 
-def _persist_cycle(cycle_id: str, trigger: str, bundle: dict, parsed: dict, raw_output: str) -> None:
+def _build_repair_message(user_message: str, previous_output: str, errors: list[str]) -> str:
+    """The repair round's user turn: the SAME bundle (the diff must still apply to it), the rejected output,
+    and the exact validator errors."""
+    err_lines = "\n".join(f"- {e}" for e in errors)
+    return (
+        f"{user_message}\n\n---\n# REPAIR ROUND — your previous output was rejected by the deterministic validator\n\n"
+        f"## Validator errors (fix every one)\n{err_lines}\n\n"
+        f"## Your previous output (verbatim)\n```json\n{previous_output}\n```\n\n"
+        "Return the COMPLETE corrected JSON document — every proposal, not only the broken ones — following "
+        "the same system instructions. Keep proposals that had no errors unchanged. For a length error, shorten "
+        "the field; for a missing field, supply it. For a diff that does not apply, copy the context and removal "
+        "lines EXACTLY (character for character) from the live config text above; if you cannot make it apply, "
+        "drop that proposal or downgrade it to a class-0 observation rather than guessing. Do not invent numbers "
+        "that are not in the bundle. Output ONLY the JSON."
+    )
+
+
+def _persist_cycle(cycle_id: str, trigger: str, bundle: dict, parsed: dict, raw_output: str,
+                   repaired_from: list[str] | None = None, attempt: int = 1) -> None:
     write_json_blob(_LEARNING_CONTAINER, f"proposals/{cycle_id}.json", {
         "cycle": cycle_id,
         "trigger": trigger,
         "status": "completed",
+        "repaired_from_errors": repaired_from,
         "diff_base_sha": bundle["diff_base_sha"],
         "bundle_stats": bundle["bundle_stats"],
         "narrative": parsed.get("narrative"),
@@ -196,6 +225,12 @@ def _persist_cycle(cycle_id: str, trigger: str, bundle: dict, parsed: dict, raw_
         "mode": parsed.get("mode") or "",
         "proposal_count": len(parsed.get("proposals", [])),
         "narrative": (parsed.get("narrative") or "")[:_ENTITY_TEXT_CAP],
+        # Upserts MERGE: a same-day earlier failure's fields must be cleared explicitly.
+        "error": "",
+        "stage": "",
+        "repaired": bool(repaired_from),
+        "repair_errors": "; ".join(repaired_from or [])[:_ENTITY_TEXT_CAP],
+        "attempts": attempt,
     })
     for p in parsed.get("proposals", []):
         upsert_entity(_PROPOSALS_TABLE, {
@@ -230,7 +265,7 @@ def _persist_cycle(cycle_id: str, trigger: str, bundle: dict, parsed: dict, raw_
 
 def _persist_failed_cycle(cycle_id: str, trigger: str, bundle: dict | None, error_summary: str,
                           raw_output: str | None, status: str = "failed_validation",
-                          stage: str | None = None) -> None:
+                          stage: str | None = None, attempt: int = 1) -> None:
     write_json_blob(_LEARNING_CONTAINER, f"proposals/{cycle_id}.json", {
         "cycle": cycle_id,
         "trigger": trigger,
@@ -249,6 +284,7 @@ def _persist_failed_cycle(cycle_id: str, trigger: str, bundle: dict | None, erro
         "stage": stage or "",
         "model": _model_name(),
         "error": error_summary[:_ENTITY_TEXT_CAP],
+        "attempts": attempt,
     })
 
 
@@ -262,8 +298,12 @@ def run_cycle(trigger: str = "timer", date_str: str | None = None) -> dict:
     """
     today = date.fromisoformat(date_str) if date_str else date.today()
     cycle_id = today.isoformat()
-    stage = {"name": "start"}
+    stage = {"name": "start", "attempt": 1}
     bundle_ref: dict = {}
+    try:
+        stage["attempt"] = _attempts_so_far(cycle_id) + 1
+    except Exception:  # noqa: BLE001
+        logger.warning("Learning cycle %s: could not read prior attempts; recording attempt 1", cycle_id)
     try:
         return _run_cycle_stages(trigger, today, cycle_id, stage, bundle_ref)
     except Exception as e:  # noqa: BLE001
@@ -274,7 +314,7 @@ def run_cycle(trigger: str = "timer", date_str: str | None = None) -> dict:
         try:
             _persist_failed_cycle(cycle_id, trigger, bundle_ref.get("bundle"),
                                   f"{type(e).__name__}: {e}", raw_output=None,
-                                  status="failed_error", stage=stage["name"])
+                                  status="failed_error", stage=stage["name"], attempt=stage["attempt"])
         except Exception:  # noqa: BLE001
             logger.exception("Learning cycle %s: could not persist the failure record", cycle_id)
         raise
@@ -309,14 +349,39 @@ def _run_cycle_stages(trigger: str, today: date, cycle_id: str, stage: dict, bun
                           max_tokens=_max_tokens(), temperature=_TEMPERATURE)
 
     stage["name"] = "validate_persist"
-    result = validate_cycle_output(raw, bundle["live_config"], observation_only, due_ids,
-                                   gradable_metrics=bundle.get("gradable_metrics") or {})
-    if not result["valid"]:
-        logger.error("Learning cycle %s failed validation: %s", cycle_id, result["errors"])
-        _persist_failed_cycle(cycle_id, trigger, bundle, "; ".join(result["errors"]), raw_output=raw)
-        return {"cycle": cycle_id, "status": "failed_validation", "errors": result["errors"]}
 
-    _persist_cycle(cycle_id, trigger, bundle, result["parsed"], raw_output=raw)
+    def _validate(out: str) -> dict:
+        return validate_cycle_output(out, bundle["live_config"], observation_only, due_ids,
+                                     gradable_metrics=bundle.get("gradable_metrics") or {})
+
+    result = _validate(raw)
+    repaired_from: list[str] | None = None
+    if not result["valid"]:
+        # One repair round (2026-11-27). The first live cycle failed on a 158-char data_summary, two missing
+        # change_summary fields and a diff hunk — every one mechanically fixable by the model once told the
+        # exact error. The contract is unchanged: the FINAL output must still validate in full, nothing is
+        # partially accepted, and a second failure fails the cycle exactly as before.
+        first_errors = result["errors"]
+        logger.warning("Learning cycle %s: first output failed validation (%d errors) — one repair round",
+                       cycle_id, len(first_errors))
+        stage["name"] = "repair_call"
+        raw2 = client.complete(system=system_prompt,
+                               user_message=_build_repair_message(user_message, raw, first_errors),
+                               max_tokens=_max_tokens(), temperature=_TEMPERATURE)
+        stage["name"] = "validate_persist"
+        result2 = _validate(raw2)
+        if not result2["valid"]:
+            logger.error("Learning cycle %s failed validation after repair: %s", cycle_id, result2["errors"])
+            summary = "; ".join(result2["errors"]) + " || before repair: " + "; ".join(first_errors)
+            _persist_failed_cycle(cycle_id, trigger, bundle, summary,
+                                  raw_output=f"--- first output ---\n{raw}\n--- after repair ---\n{raw2}",
+                                  attempt=stage["attempt"])
+            return {"cycle": cycle_id, "status": "failed_validation", "errors": result2["errors"],
+                    "errors_before_repair": first_errors}
+        raw, result, repaired_from = raw2, result2, first_errors
+
+    _persist_cycle(cycle_id, trigger, bundle, result["parsed"], raw_output=raw, repaired_from=repaired_from,
+                   attempt=stage["attempt"])
     logger.info(
         "Learning cycle %s completed: mode=%s proposals=%d",
         cycle_id, result["parsed"].get("mode"), len(result["parsed"].get("proposals", [])),

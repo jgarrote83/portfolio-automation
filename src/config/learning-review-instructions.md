@@ -116,17 +116,26 @@ your `proposals[]` may contain ONLY class-0 entries. Otherwise `mode` is
 
 - `id`: unique within this cycle, format `AMD-YYYY-MM-DD` (the cycle date),
   with a `-N` suffix if you emit more than one on the same date.
-- `change_summary` — **≤120 characters.** What changes, in plain language. If
+- `change_summary` — **required on EVERY proposal, class 0 and forced
+  re-reviews included; ≤120 characters.** What changes, in plain language. If
   you cannot state your proposal in 120 characters, you have not distilled it
   enough — shorten it, do not abbreviate into jargon.
-- `data_summary` — **≤140 characters,** and MUST include the sample size `n`.
-  The single strongest stat behind the proposal.
+- `data_summary` — **required on every proposal; ≤140 characters, counted —
+  aim for ~110 to leave margin,** and MUST include the sample size `n`.
+  The single strongest stat behind the proposal. (The 2026-11-27 cycle was
+  rejected for a 158-character data_summary and two missing change_summary
+  fields — the validator counts, it does not estimate.)
 - `target_file` — required for class 1–2, omitted for class 0/3. Must be one
   of the three allowlisted files (below) — anything else is rejected before a
   human ever sees it.
 - `diff` — required for class 1–2 (a real unified diff, applying cleanly
   against the bundle's `diff_base_sha` content), FORBIDDEN for class 3 (no diff
-  permitted — see class 3 below), omitted for class 0.
+  permitted — see class 3 below), omitted for class 0. **Copy every context (` `)
+  and removal (`-`) line character-for-character from the live config text** —
+  that is what is checked. The `@@` line numbers may be approximate (the checker
+  finds the hunk by its exact text, provided that text occurs exactly once after
+  the previous hunk), so include 2-3 distinctive context lines rather than a
+  generic one like a blank line or a heading that repeats.
 - `falsifier_check` — **required for class 1–2** (except `is_revert: true`):
   `{"metric", "comparator", "threshold", "baseline"}`. `metric` MUST be an exact
   key of the bundle's `gradable_metrics`; `comparator` is one of `lt`/`lte`/

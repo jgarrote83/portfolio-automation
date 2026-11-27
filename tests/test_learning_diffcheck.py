@@ -99,3 +99,47 @@ def test_diff_applies_cleanly_never_raises():
     ok, reason = diff_applies_cleanly("a\nb\n", "@@ garbage @@\n a\n")
     assert ok is False
     assert reason is not None
+
+
+# --- 2026-11-27: exact-content, line-number-tolerant placement (the first live cycle's failure) ---------
+
+def _big(n=50):
+    return "".join(f"line{i}\n" for i in range(1, n + 1))
+
+
+def test_wrong_line_number_with_unique_exact_text_applies():
+    original = _big()
+    diff = "@@ -5,3 +5,3 @@\n line29\n-line30\n+LINE THIRTY\n line31\n"  # text is at 29-31, header says 5
+    out = apply_unified_diff(original, diff)
+    assert "LINE THIRTY\n" in out and "line30\n" not in out
+    assert out.count("\n") == original.count("\n")
+
+
+def test_wrong_line_number_text_absent_still_fails_with_original_message():
+    ok, why = diff_applies_cleanly(_big(), "@@ -5,2 +5,2 @@\n nope\n-line6\n+X\n")
+    assert ok is False and "context mismatch at original line 5" in why
+
+
+def test_ambiguous_relocation_fails():
+    original = "a\nx\nb\nc\nx\nb\nd\n"
+    ok, why = diff_applies_cleanly(original, "@@ -1,2 +1,2 @@\n x\n-b\n+B\n")  # "x,b" occurs twice
+    assert ok is False and "ambiguous" in why
+
+
+def test_relocated_hunks_must_stay_in_order():
+    original = _big()
+    diff = ("@@ -1,1 +1,1 @@\n-line40\n+FORTY\n"
+            "@@ -2,1 +2,1 @@\n-line10\n+TEN\n")  # second hunk's text is BEFORE the first's
+    ok, _ = diff_applies_cleanly(original, diff)
+    assert ok is False
+
+
+def test_web_api_copy_behaves_identically():
+    import importlib.util
+    path = os.path.join(os.path.dirname(__file__), "..", "web", "api", "learning_diffcheck.py")
+    spec = importlib.util.spec_from_file_location("web_diffcheck", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    diff = "@@ -5,3 +5,3 @@\n line29\n-line30\n+LINE THIRTY\n line31\n"
+    assert mod.apply_unified_diff(_big(), diff) == apply_unified_diff(_big(), diff)
+    assert mod.diff_applies_cleanly("a\nx\nb\nc\nx\nb\n", "@@ -1,2 +1,2 @@\n x\n-b\n+B\n")[0] is False

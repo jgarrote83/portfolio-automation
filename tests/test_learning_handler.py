@@ -117,6 +117,7 @@ def _patch_common(monkeypatch, raw_output):
     monkeypatch.setattr(lh, "load_secrets", lambda: {"FoundryApiKey": "fake-key"})
     monkeypatch.setattr(lh, "FoundryClient", lambda api_key, model: _FakeFoundryClient(raw_output))
     monkeypatch.setattr(lh, "_REVIEW_PROMPT_FILE", _FakePromptFile())
+    monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: [])
 
     written_blobs: dict = {}
     upserted: dict = {"LearningCycles": [], "LearningProposals": []}
@@ -135,7 +136,7 @@ def test_failed_validation_cycle_preserves_raw_output_and_writes_no_proposals(mo
 
     blob = written_blobs[("learning", "proposals/2026-07-19.json")]
     assert blob["status"] == "failed_validation"
-    assert blob["raw_output"] == "not valid json{"
+    assert "not valid json{" in blob["raw_output"]  # both attempts kept (repair round, 2026-11-27)
 
     cycle_rows = upserted["LearningCycles"]
     assert len(cycle_rows) == 1
@@ -205,12 +206,18 @@ def test_failure_record_write_failing_still_reraises_original(monkeypatch):
         lh.run_cycle(trigger="timer", date_str="2026-11-07")
 
 
-def test_already_ran_today_ignores_failed_error_rows(monkeypatch):
-    monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: [{"RowKey": "2026-11-27", "status": "failed_error"}])
+def test_already_ran_today_allows_retries_after_failures_up_to_cap(monkeypatch):
+    def rows(*rs):
+        monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: list(rs))
+    rows({"RowKey": "2026-11-27", "status": "failed_error"})
     assert lh.already_ran_today("2026-11-27") is False
-    monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: [{"RowKey": "2026-11-27", "status": "failed_validation"}])
+    rows({"RowKey": "2026-11-27", "status": "failed_validation"})  # legacy row, no attempts field = 1
+    assert lh.already_ran_today("2026-11-27") is False
+    rows({"RowKey": "2026-11-27", "status": "failed_validation", "attempts": 3})
     assert lh.already_ran_today("2026-11-27") is True
-    monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: [])
+    rows({"RowKey": "2026-11-27", "status": "completed", "attempts": 1})
+    assert lh.already_ran_today("2026-11-27") is True
+    rows()
     assert lh.already_ran_today("2026-11-27") is False
 
 
@@ -223,3 +230,68 @@ def test_every_live_config_and_allowlist_path_exists_in_repo():
     for path in set(LIVE_CONFIG_FILES) | set(TARGET_FILE_ALLOWLIST):
         assert os.path.isfile(os.path.join(root, path)), f"{path} does not exist in the repo"
     assert set(LIVE_CONFIG_FILES) == set(TARGET_FILE_ALLOWLIST)
+
+
+# --- 2026-11-27: one repair round (the first working cycle failed on mechanically fixable errors) ---------
+
+class _SeqClient:
+    def __init__(self, outputs):
+        self.outputs = list(outputs)
+        self.calls = []
+        self.ready = True
+
+    def complete(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.outputs.pop(0)
+
+
+def _valid_doc():
+    return json.dumps({"narrative": "ok", "mode": "full", "proposals": [{
+        "id": "AMD-2026-11-27", "class": 0, "title": "t", "change_summary": "cs", "data_summary": "ds n=1",
+        "expected_effect": "x", "falsifier": "y", "review_by": "2027-01-01", "evidence": []}]})
+
+
+def _patch_seq(monkeypatch, outputs, prior_rows=()):
+    written, upserted = _patch_common(monkeypatch, raw_output="unused")
+    client = _SeqClient(outputs)
+    monkeypatch.setattr(lh, "FoundryClient", lambda api_key, model: client)
+    monkeypatch.setattr(lh, "query_entities", lambda table, flt=None: list(prior_rows))
+    return written, upserted, client
+
+
+def test_repair_round_fixes_invalid_first_output(monkeypatch):
+    bad = json.dumps({"narrative": "ok", "mode": "full", "proposals": [{"id": "AMD-2026-11-27", "class": 0}]})
+    written, upserted, client = _patch_seq(monkeypatch, [bad, _valid_doc()])
+    result = lh.run_cycle(trigger="manual", date_str="2026-11-27")
+    assert result["status"] == "completed"
+    assert len(client.calls) == 2
+    repair_msg = client.calls[1]["user_message"]
+    assert "REPAIR ROUND" in repair_msg and "change_summary" in repair_msg and bad in repair_msg
+    row = upserted["LearningCycles"][-1]
+    assert row["status"] == "completed" and row["repaired"] is True and "change_summary" in row["repair_errors"]
+    assert row["error"] == "" and row["stage"] == ""  # a same-day earlier failure's fields are cleared
+    assert written[("learning", "proposals/2026-11-27.json")]["repaired_from_errors"]
+
+
+def test_valid_first_output_makes_one_call_only(monkeypatch):
+    _, upserted, client = _patch_seq(monkeypatch, [_valid_doc()])
+    assert lh.run_cycle(trigger="timer", date_str="2026-11-27")["status"] == "completed"
+    assert len(client.calls) == 1 and upserted["LearningCycles"][-1]["repaired"] is False
+
+
+def test_second_failure_fails_cycle_with_both_error_sets(monkeypatch):
+    written, upserted, client = _patch_seq(monkeypatch, ["not json{", "still not json{"])
+    result = lh.run_cycle(trigger="manual", date_str="2026-11-27")
+    assert result["status"] == "failed_validation" and result["errors_before_repair"]
+    assert upserted["LearningProposals"] == []
+    row = upserted["LearningCycles"][-1]
+    assert row["status"] == "failed_validation" and "before repair" in row["error"]
+    blob = written[("learning", "proposals/2026-11-27.json")]
+    assert "first output" in blob["raw_output"] and "after repair" in blob["raw_output"]
+
+
+def test_attempt_number_recorded(monkeypatch):
+    prior = [{"RowKey": "2026-11-27", "status": "failed_validation"}]
+    _, upserted, _ = _patch_seq(monkeypatch, [_valid_doc()], prior_rows=prior)
+    lh.run_cycle(trigger="manual", date_str="2026-11-27")
+    assert upserted["LearningCycles"][-1]["attempts"] == 2

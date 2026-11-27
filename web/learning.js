@@ -221,9 +221,12 @@
     const cycles = p.cycles || [];
     setHtml("lr-cycles", cycles.length ? `<table class="eg-table"><thead><tr><th>Cycle</th><th>Trigger</th><th>Status</th><th>Stage</th>` +
       `<th>Model</th><th>Mode</th><th class="r">Proposals</th><th>Error</th></tr></thead><tbody>` +
-      cycles.map((c) => `<tr><td class="mono">${esc(c.RowKey)}</td><td>${esc(c.trigger || "")}</td><td>${statusWord(c.status)}</td>` +
+      cycles.map((c) => `<tr><td class="mono">${esc(c.RowKey)}</td><td>${esc(c.trigger || "")}</td><td>${statusWord(c.status)}` +
+        `${c.repaired ? ` <span class="lr-warn" title="${esc(c.repair_errors || "")}">· repaired</span>` : ""}` +
+        `${isNum(c.attempts) && c.attempts > 1 ? `<div class="eg-small eg-muted">attempt ${c.attempts}</div>` : ""}</td>` +
         `<td>${esc(c.stage || "")}</td><td class="eg-small">${esc(c.model || "")}</td><td>${esc(c.mode || "")}</td>` +
-        `<td class="r mono">${esc(c.proposal_count ?? "")}</td><td class="err">${esc(c.error || "")}</td></tr>`).join("") + `</tbody></table>`
+        `<td class="r mono">${esc(c.proposal_count ?? "")}</td><td class="err">${esc(c.error || "")}` +
+        `${c.repaired && c.repair_errors ? `<div class="eg-small eg-muted">First output was rejected, then fixed: ${esc(c.repair_errors)}</div>` : ""}</td></tr>`).join("") + `</tbody></table>`
       : `<div class="empty">No review runs recorded. Runs before 2026-11-27 crashed without leaving a record (a wrong config path); every run from now on is recorded here, including failures.</div>`);
   }
 
