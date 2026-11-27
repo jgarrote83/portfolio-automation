@@ -1,11 +1,21 @@
-// performance.html — portfolio + Dalio-quadrant baskets vs SPY chart, regime
-// shading by favored bucket, and holdings valuation table.
+// performance.html — portfolio + Dalio-quadrant baskets vs SPY, regime shading by favored bucket, the Flex sleeve panel and the
+// holdings valuation, split into four sub-tabs (Overview / Regimes / Flex sleeve / Holdings) under a shared key-numbers strip.
+// Layout and panel styling follow the EasyGrid tab (easygrid.css + performance.css). Every displayed number is either echoed from
+// /api/performance or plain arithmetic over its series (returns, drawdown, session counts) — no skill statistic is computed here.
 (() => {
-  const fmtMoney = (v) => v == null || isNaN(v) ? "—"
+  const isNum = (v) => typeof v === "number" && isFinite(v);
+  const esc = (s) => String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const fmtMoney = (v) => !isNum(v) ? "—"
     : Number(v).toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 2 });
-  const fmtPct = (v) => v == null || isNaN(v) ? "—" : `${v >= 0 ? "+" : ""}${Number(v).toFixed(2)}%`;
+  const fmtMoney0 = (v) => !isNum(v) ? "—"
+    : Number(v).toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+  const fmtPct = (v) => !isNum(v) ? "—" : `${v >= 0 ? "+" : ""}${Number(v).toFixed(2)}%`;
+  const fmtPctU = (v, d = 1) => !isNum(v) ? "—" : `${Number(v).toFixed(d)}%`;
+  const fmtPp = (v) => !isNum(v) ? "—" : `${v >= 0 ? "+" : ""}${Number(v).toFixed(2)}pp`;
   const fmtQty = (v) => v == null ? "" : Number(v).toLocaleString(undefined, { maximumFractionDigits: 4 });
-  const cls = (v) => v == null || v === 0 ? "" : (v > 0 ? "action-buy" : "action-sell");
+  const cls = (v) => !isNum(v) || v === 0 ? "" : (v > 0 ? "action-buy" : "action-sell");
+  const signCls = (v) => !isNum(v) || v === 0 ? "" : (v > 0 ? "pos" : "neg");
 
   // Quadrant identity colors — fixed per entity, validated as a set with
   // portfolio blue + SPY red against the panel surface (all ≥3:1, CVD ΔE ≥ 13).
@@ -15,6 +25,8 @@
                    Q3: "rgba(201,133,0,.10)",  Q4: "rgba(144,133,233,.10)" };
   const QLABEL = { Q1: "Q1 Goldilocks", Q2: "Q2 Reflation",
                    Q3: "Q3 Stagflation", Q4: "Q4 Deflation" };
+  const PF_COLOR = "#4f8cff";
+  const SPY_COLOR = "#e0524d";
 
   // Flex sleeve panel (session 2026-08-10, Flex Sleeve Performance Ledger
   // Task E). #b8348f validated with scripts/validate_palette.js (dataviz
@@ -34,98 +46,258 @@
   const MARK_NEUTRAL = "#8a93a6";
   const MARK_PANEL = "#161a22";
 
+  const GRID = "#262c38";
+  const TICK = "#9aa3b5";
+
   let chart = null;
   let sleeveChart = null;
+  let ddChart = null;
   let regimeKeys = [];  // per-point favored-bucket key, set before chart build
   let leanKeys = [];    // per-point transition-lean key, set before chart build
+  let loadSeq = 0;      // ignore a slow response that a newer window click has superseded
 
+  // ------------------------------------------------------------------------------------------------ helpers
+  // Window return (%) of a series of values; null when the first or last value is missing.
+  function windowReturn(series, key) {
+    if (!series.length) return null;
+    const a = series[0][key], b = series[series.length - 1][key];
+    return isNum(a) && isNum(b) && a !== 0 ? ((b / a) - 1) * 100 : null;
+  }
+  // Per-point % below the running peak (<= 0), and the deepest value.
+  function drawdown(series, key) {
+    let peak = null, worst = null;
+    const line = series.map((p) => {
+      const v = p[key];
+      if (!isNum(v)) return null;
+      if (peak == null || v > peak) peak = v;
+      const dd = (v / peak - 1) * 100;
+      if (worst == null || dd < worst) worst = dd;
+      return dd;
+    });
+    return { line, worst };
+  }
+  function lastWhere(series, pred) {
+    for (let i = series.length - 1; i >= 0; i--) if (pred(series[i])) return series[i];
+    return null;
+  }
+  function membersText(list) {
+    if (Array.isArray(list)) return list.length ? list.map(esc).join(", ") : "—";
+    if (isNum(list)) return String(list);
+    return "—";
+  }
+  function setHtml(id, html) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = html;
+  }
+
+  // ------------------------------------------------------------------------------------------------- load
   async function load(windowKey) {
-    const summaryEl = document.getElementById("perf-summary");
-    summaryEl.textContent = "Loading…";
+    const seq = ++loadSeq;
+    const errEl = document.getElementById("pf-error");
+    errEl.hidden = true;
+    setHtml("pf-asof", "Loading…");
     try {
       const data = await window.pfauto.api(`/api/performance?window=${encodeURIComponent(windowKey)}`);
+      if (seq !== loadSeq) return;
       renderChart(data);
+      renderDrawdownChart(data);
       renderSleeveChart(data);  // after renderChart -- shares its regimeKeys
-      renderTable(data);
-      renderSummary(data);
+      renderKeys(data);
+      renderRegimeNow(data);
+      renderQuadRank(data);
+      renderBook(data);
       renderQuadSummary(data);
       renderQuadAccountability(data);
+      renderRegimeTime(data);
+      renderSleeveKeys(data);
       renderSleeveSummary(data);
       renderSleeveTrades(data);
       renderLeanLegend(data);
+      renderTable(data);
+      renderAlloc(data);
     } catch (e) {
-      summaryEl.textContent = `Error: ${e.message}`;
+      if (seq !== loadSeq) return;
+      setHtml("pf-asof", "As of —");
+      errEl.textContent = `Could not load performance data: ${e.message}`;
+      errEl.hidden = false;
     }
   }
 
-  function renderSummary(data) {
+  // ------------------------------------------------------------------------------------------- key numbers
+  function keyCard(label, valueHtml, sub, valueCls = "num", title = "") {
+    return `<div class="eg-key"${title ? ` title="${esc(title)}"` : ""}><span class="lab">${label}</span>` +
+      `<span class="${valueCls}">${valueHtml}</span><span class="sub">${sub}</span></div>`;
+  }
+
+  function renderKeys(data) {
     const series = data.series || [];
     document.getElementById("as-of").textContent = data.as_of || "—";
+    setHtml("pf-asof", `As of ${esc(data.as_of || "—")} &middot; ${series.length} obs`);
+    const el = document.getElementById("pf-keys");
     if (!series.length) {
-      document.getElementById("perf-summary").textContent = "No data in this window.";
+      el.innerHTML = `<div class="eg-key"><span class="lab">This window</span><span class="word sm">No data</span>` +
+        `<span class="sub">Nothing recorded in this window yet.</span></div>`;
       return;
     }
-    const first = series[0], last = series[series.length - 1];
-    const pfRet  = first.portfolio_value ? ((last.portfolio_value / first.portfolio_value) - 1) * 100 : null;
-    const spyRet = first.spy_close ? ((last.spy_close / first.spy_close) - 1) * 100 : null;
-    const alpha  = (pfRet != null && spyRet != null) ? pfRet - spyRet : null;
-    document.getElementById("perf-summary").innerHTML =
-      `Portfolio <strong class="${cls(pfRet)}">${fmtPct(pfRet)}</strong> &nbsp;|&nbsp; ` +
-      `S&P 500 <strong class="${cls(spyRet)}">${fmtPct(spyRet)}</strong> &nbsp;|&nbsp; ` +
-      `Alpha <strong class="${cls(alpha)}">${fmtPct(alpha)}</strong> ` +
-      `<span class="muted">(${series.length} obs)</span>`;
+    const last = series[series.length - 1];
+    const pfRet = windowReturn(series, "portfolio_value");
+    const spyRet = windowReturn(series, "spy_close");
+    const alpha = pfRet != null && spyRet != null ? pfRet - spyRet : null;
+    const pfDd = drawdown(series, "portfolio_value").worst;
+    const spyDd = drawdown(series, "spy_close").worst;
+    const fav = lastWhere(series, (p) => p.favored_bucket && p.favored_bucket.length);
+    const favQs = fav ? fav.favored_bucket.filter((q) => QLABEL[q]) : [];
+    const lean = last.lean && last.lean.projected_quadrant ? last.lean : null;
+    const cashPt = lastWhere(series, (p) => isNum(p.cash_pct));
+
+    const favHtml = favQs.length
+      ? favQs.map((q) => `<span><span class="pf-swatch" style="background:${QCOLOR[q]}"></span>${esc(QLABEL[q])}</span>`).join("")
+      : "—";
+    const leanSub = lean
+      ? `Lean toward ${esc(lean.projected_quadrant)} (${esc(lean.direction || "")}, ${Math.round((lean.staged_fraction || 0) * 100)}%)` +
+        (lean.inert === true ? " — gate-blocked" : (lean.inert == null ? " — deployability unknown" : ""))
+      : "No transition lean";
+
+    el.innerHTML = [
+      keyCard("Portfolio", fmtPct(pfRet), `Equity ${fmtMoney0(last.portfolio_value)}`, `num ${signCls(pfRet)}`),
+      keyCard("S&amp;P 500 (SPY)", fmtPct(spyRet), `SPY close ${isNum(last.spy_close) ? "$" + last.spy_close.toFixed(2) : "—"}`, `num ${signCls(spyRet)}`),
+      keyCard("vs S&amp;P 500", fmtPp(alpha), alpha == null ? "—" : (alpha >= 0 ? "Ahead of SPY this window" : "Behind SPY this window"),
+        `num ${signCls(alpha)}`, "Portfolio window return minus SPY window return, in percentage points"),
+      keyCard("Worst drop from peak", fmtPctU(pfDd, 2), `S&amp;P 500: ${fmtPctU(spyDd, 2)}`, "num",
+        "Deepest fall below the running high within this window (portfolio equity; SPY close)"),
+      keyCard("Favored regime", favHtml, leanSub, "word sm pf-regime-word"),
+      keyCard("Cash", cashPt ? fmtPctU(cashPt.cash_pct) : "—", cashPt ? `of equity on ${esc(cashPt.date)}` : "Not recorded", "num"),
+    ].join("");
   }
 
-  // Per-quadrant window return + alpha vs SPY chips; best quadrant highlighted.
+  // ---------------------------------------------------------------------------------------- Overview rail
+  function renderRegimeNow(data) {
+    const series = data.series || [];
+    const el = document.getElementById("pf-regime-now");
+    if (!series.length) { el.innerHTML = `<h3>Regime now</h3><p class="eg-muted eg-small">No data in this window.</p>`; return; }
+    const keyOf = (p) => (p.favored_bucket || []).join("+");
+    const last = series[series.length - 1];
+    const k = keyOf(last);
+    let i = series.length - 1;
+    while (i > 0 && keyOf(series[i - 1]) === k) i--;
+    const streak = series.length - i;
+    const qs = k ? k.split("+").filter((q) => QLABEL[q]) : [];
+    const big = qs.length
+      ? qs.map((q) => `<span><span class="pf-swatch" style="background:${QCOLOR[q]}"></span>${esc(QLABEL[q])}</span>`).join("")
+      : `<span class="eg-muted">None favored</span>`;
+    const lean = last.lean && last.lean.projected_quadrant ? last.lean : null;
+    let leanTxt = "None";
+    if (lean) {
+      const state = lean.inert == null ? "deployability unknown" : (lean.inert ? "gate-blocked, not buyable" : "active");
+      leanTxt = `${esc(lean.projected_quadrant)} · ${esc(lean.direction || "—")} · ${Math.round((lean.staged_fraction || 0) * 100)}% staged · ${state}`;
+    }
+    el.innerHTML = `<h3>Regime now</h3>` +
+      `<div class="pf-regime-big">${big}</div>` +
+      `<dl class="pf-stats">` +
+      `<dt>Favored since</dt><dd>${esc(series[i].date)}</dd>` +
+      `<dt>Sessions in a row</dt><dd>${streak}</dd>` +
+      `</dl>` +
+      `<div class="eg-small"><span class="eg-muted">Transition lean:</span> ${leanTxt}</div>`;
+  }
+
+  // Window return per line (portfolio, SPY, four baskets), ranked, as bars centred on zero.
+  function renderQuadRank(data) {
+    const el = document.getElementById("pf-quad-rank");
+    const series = data.series || [];
+    if (!series.length) { el.innerHTML = `<h3>This window, ranked</h3><p class="eg-muted eg-small">No data.</p>`; return; }
+    const lastQ = lastWhere(series, (p) => p.quadrants);
+    const rows = [
+      { key: "pf", label: "Portfolio", color: PF_COLOR, ret: windowReturn(series, "portfolio_value") },
+      { key: "spy", label: "S&P 500 (SPY)", color: SPY_COLOR, ret: windowReturn(series, "spy_close") },
+      ...QUADS.map((q) => ({
+        key: q, label: QLABEL[q], color: QCOLOR[q],
+        ret: lastQ && isNum(lastQ.quadrants[q]) ? lastQ.quadrants[q] - 100 : null,
+      })),
+    ].filter((r) => isNum(r.ret)).sort((a, b) => b.ret - a.ret);
+    const max = Math.max(1, ...rows.map((r) => Math.abs(r.ret)));
+    const bestQ = rows.find((r) => QLABEL[r.key]);
+    el.innerHTML = `<h3>This window, ranked</h3>` +
+      `<ul class="pf-bars">${rows.map((r) => {
+        const w = Math.abs(r.ret) / max * 50;
+        const left = r.ret >= 0 ? 50 : 50 - w;
+        return `<li class="${bestQ && r.key === bestQ.key ? "best" : ""}">` +
+          `<span class="lab"><span class="pf-swatch" style="background:${r.color}"></span><span>${esc(r.label)}${bestQ && r.key === bestQ.key ? " ★" : ""}</span></span>` +
+          `<span class="val ${cls(r.ret)}">${fmtPct(r.ret)}</span>` +
+          `<span class="track centered"><span class="fill" style="left:${left}%;width:${w}%;background:${r.color}"></span></span></li>`;
+      }).join("")}</ul>` +
+      `<span class="eg-small eg-muted">★ best quadrant basket. Baskets are context, not an achievable alternative.</span>` +
+      `<button type="button" class="pf-link" data-goto="regimes">Regime scorecard →</button>`;
+  }
+
+  function renderBook(data) {
+    const el = document.getElementById("pf-book");
+    const series = data.series || [];
+    const holdings = data.holdings || [];
+    const bal = data.balances || {};
+    const last = series.length ? series[series.length - 1] : {};
+    const cashPt = lastWhere(series, (p) => isNum(p.cash_pct));
+    const sleevePt = lastWhere(series, (p) => isNum(p.sleeve_contribution_pp));
+    const top = holdings.slice(0, 5);
+    const maxW = Math.max(1, ...top.map((h) => h.weight_pct || 0));
+    const rows = [
+      ["Equity", fmtMoney0(last.portfolio_value)],
+      ["Cash", cashPt ? fmtPctU(cashPt.cash_pct) : "—"],
+      ["Positions", String(holdings.length)],
+    ];
+    if (isNum(bal.dayGainDollar)) rows.push(["Day P/L", `<span class="${cls(bal.dayGainDollar)}">${fmtMoney0(bal.dayGainDollar)}</span>`]);
+    if (sleevePt) rows.push(["Flex sleeve, this window", `<span class="${cls(sleevePt.sleeve_contribution_pp)}">${fmtPp(sleevePt.sleeve_contribution_pp)}</span>`]);
+    el.innerHTML = `<h3>The book</h3>` +
+      `<dl class="pf-stats">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>` +
+      (top.length
+        ? `<h3 style="margin-top:4px">Largest positions</h3><ul class="pf-bars">${top.map((h) =>
+            `<li><span class="lab"><span>${esc(h.ticker)}</span></span>` +
+            `<span class="val">${fmtPctU(h.weight_pct)} <span class="${cls(h.total_gain_pct)}">${fmtPct(h.total_gain_pct)}</span></span>` +
+            `<span class="track"><span class="fill" style="left:0;width:${(h.weight_pct || 0) / maxW * 100}%;background:${PF_COLOR}"></span></span></li>`).join("")}</ul>`
+        : "") +
+      `<button type="button" class="pf-link" data-goto="holdings">All holdings →</button>`;
+  }
+
+  // -------------------------------------------------------------------------------------------- Regimes tab
+  // Per-quadrant window return + alpha vs SPY; best quadrant highlighted. Drop and look-ahead disclosures are kept
+  // (2026-08-21 measurement-integrity cycle, Tasks A/A2) — a dropped member is never hidden, and a window whose
+  // composition uses today's roster retroactively says so.
   function renderQuadSummary(data) {
     const el = document.getElementById("quad-summary");
-    if (!el) return;
-    const series = (data.series || []).filter(p => p.quadrants);
-    if (!series.length) { el.innerHTML = ""; return; }
+    const notes = document.getElementById("quad-notes");
+    const series = (data.series || []).filter((p) => p.quadrants);
+    if (!series.length) { el.innerHTML = `<p class="eg-muted">No quadrant basket data in this window.</p>`; notes.innerHTML = ""; return; }
     const last = series[series.length - 1];
     const spyRet = last.spy_norm != null ? last.spy_norm - 100 : null;
+    const pfRet = last.portfolio_norm != null ? last.portfolio_norm - 100 : null;
     const meta = data.quadrant_index_meta || null;
     const rows = QUADS
-      .map(q => ({ q, ret: last.quadrants[q] != null ? last.quadrants[q] - 100 : null }))
-      .filter(r => r.ret != null);
-    if (!rows.length) { el.innerHTML = ""; return; }
+      .map((q) => ({ q, ret: last.quadrants[q] != null ? last.quadrants[q] - 100 : null }))
+      .filter((r) => r.ret != null);
+    if (!rows.length) { el.innerHTML = `<p class="eg-muted">No quadrant basket data in this window.</p>`; notes.innerHTML = ""; return; }
     const best = rows.reduce((a, b) => (b.ret > a.ret ? b : a)).q;
-    el.innerHTML = rows.map(({ q, ret }) => {
-      const alpha = spyRet != null ? ret - spyRet : null;
-      // 2026-08-21 measurement-integrity cycle, Task A: disclose a dropped
-      // member (never hide it) directly in the chip's own tooltip.
-      const qMeta = meta && meta[q];
-      const dropped = qMeta && qMeta.members_dropped && qMeta.members_dropped.length
-        ? ` -- excludes ${qMeta.members_dropped.join("/")} (no price at window start)`
-        : "";
-      return `<span class="chip${q === best ? " best" : ""}" title="${QLABEL[q]} equal-weight basket, this window${dropped}">` +
-        `<span class="swatch" style="background:${QCOLOR[q]}"></span>` +
-        `${QLABEL[q]}${q === best ? " ★" : ""} ` +
-        `<strong class="${cls(ret)}">${fmtPct(ret)}</strong>` +
-        `<span class="muted"> (α ${fmtPct(alpha)})</span></span>`;
-    }).join("") +
-      `<span class="muted bandnote">Shaded bands = favored quadrant(s) that day; ★ = best in window. ` +
-      `These baskets carry no cash, flex, or international sleeve -- not an achievable alternative to the book.</span>` +
-      // 2026-08-21 measurement-integrity cycle, Task A2: disclose the
-      // look-ahead when the window's basket composition could not be
-      // anchored to its OWN first day's recorded membership (predates the
-      // quadrant_map stamping feature) -- never silently apply today's
-      // roster to history without saying so.
+    el.innerHTML = `<table class="eg-table"><thead><tr><th>Basket</th><th class="r">Return</th><th class="r">vs SPY</th>` +
+      `<th class="r">vs Portfolio</th><th>Members used</th><th>Dropped</th></tr></thead><tbody>` +
+      rows.map(({ q, ret }) => {
+        const m = meta && meta[q];
+        const dropped = m && m.members_dropped && m.members_dropped.length;
+        return `<tr><td><span class="pf-swatch" style="background:${QCOLOR[q]}"></span> <strong>${QLABEL[q]}</strong>${q === best ? " ★" : ""}</td>` +
+          `<td class="r ${cls(ret)}">${fmtPct(ret)}</td>` +
+          `<td class="r ${cls(spyRet != null ? ret - spyRet : null)}">${fmtPp(spyRet != null ? ret - spyRet : null)}</td>` +
+          `<td class="r ${cls(pfRet != null ? ret - pfRet : null)}">${fmtPp(pfRet != null ? ret - pfRet : null)}</td>` +
+          `<td class="eg-small">${m ? membersText(m.members_used) : "—"}</td>` +
+          `<td class="eg-small"${dropped ? ` title="No price at window start — excluded from this window's basket"` : ""}>${dropped ? `⚠ ${membersText(m.members_dropped)}` : "—"}</td></tr>`;
+      }).join("") + `</tbody></table>`;
+    notes.innerHTML =
+      `<p style="margin:0">Shaded bands on the Overview chart = favored quadrant(s) that day; ★ = best basket in this window.</p>` +
       (meta && meta.membership_basis === "current_map_applied_retroactively"
-        ? `<span class="muted bandnote" style="display:block">⚠ Basket composition for this window uses TODAY's current roster ` +
-          `applied retroactively (no per-day membership recorded yet for the window start) -- a look-ahead toward whichever ` +
-          `incumbent is currently selected.</span>`
+        ? `<p class="pf-warn" style="margin:8px 0 0">⚠ Basket composition for this window uses TODAY's current roster applied ` +
+          `retroactively (no per-day membership recorded yet for the window start) — a look-ahead toward whichever incumbent is currently selected.</p>`
         : "");
   }
 
-  // Regime-call accountability scorecard (2026-08-21 SWA lean-visibility
-  // cycle, Task A) — deliberately a SEPARATE panel from renderQuadSummary
-  // above. That one answers "how did the basket do?"; this one answers "how
-  // did OUR PICKING do?" (excess earned only on sessions the quadrant was
-  // favored — a basket can return strongly while our picking of it still
-  // lost, if it was favored at the wrong times). Echoes
-  // `data.quadrant_accountability` verbatim -- never recomputes an excess or
-  // a suspect flag client-side.
+  // Regime-call accountability scorecard (2026-08-21 SWA lean-visibility cycle, Task A) — deliberately SEPARATE from the
+  // basket table: that one answers "how did the basket do?"; this one answers "how did OUR PICKING do?". Echoes
+  // `data.quadrant_accountability` verbatim -- never recomputes an excess or a suspect flag client-side.
   function suspectTitle(path, n) {
     if (path === "both") {
       return `Lagged SPY on a long consecutive run of sessions AND over the trailing ${n} sessions — both triggers fired.`;
@@ -141,32 +313,61 @@
 
   function renderQuadAccountability(data) {
     const el = document.getElementById("quad-accountability");
-    if (!el) return;
     const qa = data.quadrant_accountability;
-    if (!qa || !qa.available) { el.innerHTML = ""; return; }
+    if (!qa || !qa.available) { el.innerHTML = `<p class="eg-muted">Scorecard not available yet.</p>`; return; }
     const n = qa.trailing_window_sessions;
-    const chips = QUADS.filter(q => qa.buckets[q]).map(q => {
+    const cards = QUADS.filter((q) => qa.buckets[q]).map((q) => {
       const b = qa.buckets[q];
       const cum = b.cumulative_favored_excess_pp;
       const trail = b.trailing_excess_pp;
       const fs = b.favored_sessions;
-      const favText = (fs != null && n != null) ? `${fs}/${n} sessions favored` : "—";
+      const share = isNum(fs) && isNum(n) && n > 0 ? Math.min(100, fs / n * 100) : null;
       const badge = b.suspect
-        ? `<span class="badge suspect" title="${suspectTitle(b.suspect_path, n)}">⚠ suspect</span>`
+        ? `<span class="badge suspect" title="${esc(suspectTitle(b.suspect_path, n))}">⚠ suspect</span>`
         : "";
-      return `<span class="chip accountability" title="${QLABEL[q]} — excess vs SPY earned only on sessions this quadrant was favored">` +
-        `<span class="swatch" style="background:${QCOLOR[q]}"></span>` +
-        `${QLABEL[q]} <strong class="${cls(cum)}">${fmtPct(cum)}</strong>` +
-        `<span class="muted"> (trail ${fmtPct(trail)}, ${favText})</span>` +
-        badge +
-        `</span>`;
+      return `<div class="pf-qcard" style="--q:${QCOLOR[q]}" title="${QLABEL[q]} — excess vs SPY earned only on sessions this quadrant was favored">` +
+        `<div class="head"><span>${QLABEL[q]}</span>${badge}</div>` +
+        `<span class="big ${cls(cum)}">${fmtPp(cum)}</span>` +
+        `<span class="sub">cumulative excess while favored</span>` +
+        `<dl class="pf-stats"><dt>Trailing ${isNum(n) ? n : ""} sessions</dt><dd class="${cls(trail)}">${fmtPp(trail)}</dd>` +
+        `<dt>Sessions favored</dt><dd>${isNum(fs) && isNum(n) ? `${fs}/${n}` : "—"}</dd></dl>` +
+        (share != null
+          ? `<ul class="pf-bars"><li><span class="track"><span class="fill" style="left:0;width:${share}%;background:${QCOLOR[q]}"></span></span></li></ul>`
+          : "") +
+        `</div>`;
     });
-    if (!chips.length) { el.innerHTML = ""; return; }
-    el.innerHTML =
-      `<div class="accountability-label">Regime-call scorecard — excess vs SPY earned only on sessions this quadrant was favored (did picking it add value?)</div>` +
-      `<div class="accountability-row">${chips.join("")}</div>`;
+    el.innerHTML = cards.length ? cards.join("") : `<p class="eg-muted">Scorecard not available yet.</p>`;
   }
 
+  // Share of this window's sessions each quadrant was favored (a two-quadrant day counts for both), from the series.
+  function renderRegimeTime(data) {
+    const el = document.getElementById("pf-regime-time");
+    const series = data.series || [];
+    if (!series.length) { el.innerHTML = `<h3>Time favored this window</h3><p class="eg-muted eg-small">No data.</p>`; return; }
+    const counts = { Q1: 0, Q2: 0, Q3: 0, Q4: 0 };
+    let none = 0, changes = 0, prev = null;
+    series.forEach((p) => {
+      const b = (p.favored_bucket || []).filter((q) => q in counts);
+      if (!b.length) none++;
+      b.forEach((q) => counts[q]++);
+      const k = b.join("+");
+      if (prev != null && k !== prev) changes++;
+      prev = k;
+    });
+    const N = series.length;
+    el.innerHTML = `<h3>Time favored this window</h3>` +
+      `<ul class="pf-bars">${QUADS.map((q) => {
+        const pct = counts[q] / N * 100;
+        return `<li><span class="lab"><span class="pf-swatch" style="background:${QCOLOR[q]}"></span><span>${QLABEL[q]}</span></span>` +
+          `<span class="val">${counts[q]} <span class="eg-muted">(${pct.toFixed(0)}%)</span></span>` +
+          `<span class="track"><span class="fill" style="left:0;width:${pct}%;background:${QCOLOR[q]}"></span></span></li>`;
+      }).join("")}</ul>` +
+      `<dl class="pf-stats"><dt>Sessions</dt><dd>${N}</dd><dt>No quadrant favored</dt><dd>${none}</dd>` +
+      `<dt>Regime changes</dt><dd>${changes}</dd></dl>` +
+      `<span class="eg-small eg-muted">A two-quadrant (borderline) day counts for both, so shares can add to more than 100%.</span>`;
+  }
+
+  // ------------------------------------------------------------------------------------------------- charts
   // Background shading by the day's favored quadrant bucket. Contiguous days
   // with the same bucket become one band; a two-quadrant (borderline) bucket
   // splits the band into stacked half-height tints. Drawn before gridlines so
@@ -198,7 +399,7 @@
             });
             if (right - left > 36) {
               ctx.fillStyle = "#8a93a6";
-              ctx.font = "10px -apple-system, 'Segoe UI', sans-serif";
+              ctx.font = "10px 'IBM Plex Sans', -apple-system, 'Segoe UI', sans-serif";
               ctx.textAlign = "center";
               ctx.fillText(key.replace("+", "/"), (left + right) / 2, area.top + 11);
             }
@@ -209,34 +410,14 @@
     },
   };
 
-  // Transition-lean rail (2026-08-21 SWA lean-visibility cycle, Task B) —
-  // the D-3 observation surface: once decision D-3 resolves and a joint lean
-  // stages toward a projected quadrant, this is where it becomes visible
-  // rather than inferred from JSON. A SEPARATE plugin (not folded into
-  // regimeBands) so it is added ONLY to the main chart, never the sleeve
-  // panel below, and so the realized band's own logic stays untouched.
-  //
-  // Deliberately a THIN RAIL along the chart-area bottom, not a second
-  // full-height tint layer -- regimeBands already splits the full height
-  // into stacked strips for a two-quadrant favored bucket, and a second
-  // full-height overlay on top of that would make the realized band
-  // unreadable. The rail is drawn on its OWN visual track so a
-  // realized-Q4 / projected-Q2 session reads unambiguously as two different
-  // quadrants, never as one blended color.
-  //
-  // Color note (B3a): reuses the EXISTING QCOLOR/QTINT hues already
-  // validated for this panel (see the file-header comment) at a different
-  // opacity/treatment -- no new hue is introduced, so no new palette
-  // validation is required. `scripts/validate_palette.js` referenced there
-  // does not exist in this repo (FOLLOWUPS -- tracked separately); reusing
-  // existing hues sidesteps needing it here.
+  // Transition-lean rail (2026-08-21 SWA lean-visibility cycle, Task B) — a THIN RAIL along the chart-area bottom, on
+  // its own visual track so a realized-Q4 / projected-Q2 session reads as two different quadrants, never one blended
+  // colour. Added ONLY to the main chart. Reuses the validated QCOLOR hues at a different opacity (B3a) — no new hue.
   const LEAN_RAIL_HEIGHT = 9;
   const LEAN_RAIL_ALPHA = 0.55;          // active: higher than QTINT's 0.10 band tint
   const LEAN_RAIL_UNKNOWN_ALPHA = 0.20;  // unknown: faint -- closer to "not asserted" than to "deployed"
 
   function _leanRailFill(q, alpha) {
-    // QCOLOR is a hex "#rrggbb" -- reuse it at a different alpha rather than
-    // introducing a new color (B3a).
     const hex = QCOLOR[q];
     const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
     return `rgba(${r},${g},${b},${alpha})`;
@@ -263,8 +444,7 @@
             const left  = Math.max(area.left,  x.getPixelForValue(i) - step / 2);
             const right = Math.min(area.right, x.getPixelForValue(j) + step / 2);
             if (state === "inert") {
-              // Hatched/outlined, never solid -- reference weight pointed at
-              // gate-blocked names is not deployed exposure.
+              // Hatched/outlined, never solid -- reference weight pointed at gate-blocked names is not deployed exposure.
               ctx.save();
               ctx.strokeStyle = QCOLOR[q];
               ctx.lineWidth = 1.5;
@@ -272,13 +452,8 @@
               ctx.strokeRect(left, y, right - left, LEAN_RAIL_HEIGHT);
               ctx.restore();
             } else if (state === "unknown") {
-              // 2026-08-21 PR #43 review, Finding M1: a real projected
-              // quadrant whose DEPLOYABILITY was never recorded (the
-              // FOLLOWUPS #17 -> PR #42 Task F window). The quadrant hue is
-              // kept -- the projection itself is known -- but at a faint
-              // fill with no outline, so it reads as neither "deployed"
-              // (active's bold solid) nor "known blocked" (inert's dashed
-              // outline): a third, deliberately less assertive treatment.
+              // PR #43 review, Finding M1: projected quadrant known, deployability never recorded — a third, deliberately
+              // less assertive treatment (faint fill, no outline).
               ctx.fillStyle = _leanRailFill(q, LEAN_RAIL_UNKNOWN_ALPHA);
               ctx.fillRect(left, y, right - left, LEAN_RAIL_HEIGHT);
             } else {
@@ -292,6 +467,13 @@
     },
   };
 
+  const pctTick = (v) => `${v >= 0 ? "+" : ""}${Number(v).toFixed(1)}%`;
+  const baseScales = (yTitle, yCb) => ({
+    x: { ticks: { color: TICK, maxTicksLimit: 10 }, grid: { color: GRID } },
+    y: { ticks: { color: TICK, callback: yCb }, grid: { color: GRID },
+         title: { display: !!yTitle, text: yTitle, color: TICK } },
+  });
+
   function renderChart(data) {
     const series = data.series || [];
     const labels = series.map(p => p.date);
@@ -300,14 +482,13 @@
     const spyData = series.map(p => p.spy_norm       != null ? p.spy_norm       - 100 : null);
 
     const datasets = [
-      { label: "Portfolio", data: pfData, borderColor: "#4f8cff", backgroundColor: "transparent",
-        borderWidth: 2, tension: 0.15, pointRadius: 2, pointHoverRadius: 5 },
-      { label: "S&P 500 (SPY)", data: spyData, borderColor: "#e0524d", backgroundColor: "transparent",
-        borderWidth: 2, tension: 0.15, pointRadius: 2, pointHoverRadius: 5, borderDash: [5, 4] },
+      { label: "Portfolio", data: pfData, borderColor: PF_COLOR, backgroundColor: "transparent",
+        borderWidth: 2.5, tension: 0.15, pointRadius: 0, pointHoverRadius: 5 },
+      { label: "S&P 500 (SPY)", data: spyData, borderColor: SPY_COLOR, backgroundColor: "transparent",
+        borderWidth: 2, tension: 0.15, pointRadius: 0, pointHoverRadius: 5, borderDash: [5, 4] },
     ];
     // Quadrant basket lines — context, so thinner and point-free.
-    const hasQuads = series.some(p => p.quadrants);
-    if (hasQuads) {
+    if (series.some(p => p.quadrants)) {
       for (const q of QUADS) {
         datasets.push({
           label: QLABEL[q],
@@ -326,7 +507,7 @@
         responsive: true, maintainAspectRatio: false,
         interaction: { mode: "index", intersect: false },
         plugins: {
-          legend: { labels: { color: "#e6e8ee" } },
+          legend: { labels: { color: "#e6e8ee", boxWidth: 22, boxHeight: 3 } },
           tooltip: {
             callbacks: {
               label: (ctx) => {
@@ -343,11 +524,7 @@
                 if (lean && lean.projected_quadrant) {
                   const pct = `${Math.round((lean.staged_fraction || 0) * 100)}%`;
                   const base = `Lean: ${lean.projected_quadrant} (${lean.direction}, ${pct})`;
-                  // Finding M1 (PR #43 review): a THIRD wording for the
-                  // deployability-unknown epoch -- never reuse "gate-blocked"
-                  // for a session that was never evaluated; that asserts a
-                  // fact this data cannot support, the same class of error
-                  // as asserting "deployed."
+                  // Finding M1 (PR #43 review): never say "gate-blocked" for a session that was never evaluated.
                   if (lean.inert == null) {
                     lines.push(`${base} — deployability unknown (predates lean diagnostics)`);
                   } else if (lean.inert) {
@@ -356,22 +533,13 @@
                     lines.push(base);
                   }
                 }
+                if (p && isNum(p.cash_pct)) lines.push(`Cash: ${p.cash_pct.toFixed(1)}%`);
                 return lines;
               },
             },
           },
         },
-        scales: {
-          x: { ticks: { color: "#8a93a6", maxTicksLimit: 10 }, grid: { color: "#262c38" } },
-          y: {
-            ticks: {
-              color: "#8a93a6",
-              callback: (v) => `${v >= 0 ? "+" : ""}${Number(v).toFixed(2)}%`,
-            },
-            grid: { color: "#262c38" },
-            title: { display: true, text: "% change from window start", color: "#8a93a6" },
-          },
-        },
+        scales: baseScales("% change from window start", pctTick),
       },
       plugins: [regimeBands, leanRail],
     };
@@ -379,14 +547,8 @@
     const canvas = document.getElementById("perfChart");
     if (chart) chart.destroy();
     regimeKeys = series.map(p => (p.favored_bucket || []).join("+"));
-    // "Q2|active" / "Q1|inert" / "Q1|unknown" per point; null for no active
-    // lean at all (known-no-lean or unknown pre-#17 history alike -- both
-    // render as blank rail, see leanRail above). `inert` is a THREE-way
-    // value (Finding M1, PR #43 review) -- `lean.inert == null` catches both
-    // `undefined` (field never sent) and an explicit `null` (the #17-to-#42
-    // window, deployability never recorded), deliberately NOT a bare falsy
-    // check, which would wrongly collapse "unknown" into "active" exactly
-    // like the pre-fix `lean.inert ? "inert" : "active"` did.
+    // "Q2|active" / "Q1|inert" / "Q1|unknown" per point; null for no active lean. `inert` is THREE-way (Finding M1):
+    // `lean.inert == null` catches both undefined and explicit null — deliberately NOT a bare falsy check.
     leanKeys = series.map(p => {
       const lean = p.lean;
       if (!lean || !lean.projected_quadrant) return null;
@@ -396,11 +558,59 @@
     chart = new Chart(canvas, cfg);
   }
 
-  // Sample-size honesty (required, not optional — Task E): the closed-trade
-  // count is always shown, and no Sharpe/win-rate/skill statistic is ever
-  // computed or displayed on this panel at any N. The realised-gain headline
-  // (total P&L / capital deployed, not annualised) is arithmetic, not a skill
-  // statistic, and comes from SleeveTrades.headline.
+  // Drawdown from the running peak, portfolio equity vs SPY close — same shape as the EasyGrid tab's panel.
+  function renderDrawdownChart(data) {
+    const series = data.series || [];
+    const canvas = document.getElementById("ddChart");
+    if (ddChart) { ddChart.destroy(); ddChart = null; }
+    if (!series.length) return;
+    const pf = drawdown(series, "portfolio_value").line;
+    const spy = drawdown(series, "spy_close").line;
+    ddChart = new Chart(canvas, {
+      type: "line",
+      data: {
+        labels: series.map(p => p.date),
+        datasets: [
+          { label: "Portfolio", data: pf, borderColor: PF_COLOR, backgroundColor: "rgba(79,140,255,.15)", fill: "origin",
+            borderWidth: 2, tension: 0.1, pointRadius: 0, pointHoverRadius: 4 },
+          { label: "S&P 500 (SPY)", data: spy, borderColor: SPY_COLOR, backgroundColor: "transparent", borderDash: [5, 4],
+            borderWidth: 1.5, tension: 0.1, pointRadius: 0, pointHoverRadius: 4 },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y == null ? "—" : ctx.parsed.y.toFixed(2) + "%"}` } },
+        },
+        scales: {
+          ...baseScales("", null),
+          y: { max: 0, ticks: { color: TICK, callback: (v) => `${Number(v).toFixed(1)}%` }, grid: { color: GRID } },
+        },
+      },
+    });
+  }
+
+  // ----------------------------------------------------------------------------------------- Flex sleeve tab
+  function renderSleeveKeys(data) {
+    const el = document.getElementById("sleeve-keys");
+    const st = data.sleeve_trades;
+    const t = (st && st.available && st.totals) || {};
+    const n = data.sleeve_available ? (data.sleeve_closed_trade_count_total || 0) : (t.closed_trades || 0);
+    const series = data.series || [];
+    const sleevePt = lastWhere(series, (p) => isNum(p.sleeve_contribution_pp));
+    el.innerHTML = [
+      keyCard("Closed trades", String(n), n < SLEEVE_MIN_N ? `Below ${SLEEVE_MIN_N} — not yet a meaningful sample` : "Since inception", "num"),
+      keyCard("Realised P&amp;L", isNum(t.pnl_usd) ? fmtMoney(t.pnl_usd) : "—", `On ${isNum(t.capital_usd) ? fmtMoney0(t.capital_usd) : "—"} deployed`, `num ${signCls(t.pnl_usd)}`),
+      keyCard("Gain on capital", fmtPct(t.gain_pct), "Not annualised", `num ${signCls(t.gain_pct)}`),
+      keyCard("Contribution, this window", sleevePt ? fmtPp(sleevePt.sleeve_contribution_pp) : "—", "Points of total equity", `num ${signCls(sleevePt && sleevePt.sleeve_contribution_pp)}`),
+      keyCard("Open positions", isNum(t.open_positions) ? String(t.open_positions) : "0", "Unrealised P&amp;L is in the line", "num"),
+    ].join("");
+  }
+
+  // Sample-size honesty (required, not optional — Task E): the closed-trade count is always shown, and no
+  // Sharpe/win-rate/skill statistic is ever computed or displayed on this panel at any N.
   function renderSleeveSummary(data) {
     const el = document.getElementById("sleeve-summary");
     if (!el) return;
@@ -413,11 +623,9 @@
     const n = data.sleeve_closed_trade_count_total != null && data.sleeve_available
       ? data.sleeve_closed_trade_count_total
       : (haveTrades && st.totals ? st.totals.closed_trades || 0 : 0);
-    const gain = window.SleeveTrades ? window.SleeveTrades.headline(st) : "";
-    el.innerHTML = (n < SLEEVE_MIN_N
-      ? `<strong>${n} closed trade${n === 1 ? "" : "s"}</strong> since inception — ` +
-        `below ${SLEEVE_MIN_N}, not yet a meaningful sample (line shown dashed/greyed).`
-      : `<strong>${n} closed trades</strong> since inception.`) + (gain ? ` ${gain}` : "");
+    el.innerHTML = n < SLEEVE_MIN_N
+      ? `Below ${SLEEVE_MIN_N} closed trades the line is shown dashed and grey.`
+      : "";
   }
 
   // One dataset of markers on the sleeve line. WHICH markers exist (and their labels) is decided by
@@ -455,7 +663,7 @@
       if (!ST) return;
       const { ctx, chartArea } = chart;
       ctx.save();
-      ctx.font = "600 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+      ctx.font = "600 11px 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
       ctx.textBaseline = "middle";
       ctx.textAlign = "left";  // Chart.js leaves "center" set after drawing its own text
       const placed = [];
@@ -485,11 +693,9 @@
     },
   };
 
-  // Separate panel, separate y-axis unit (percentage points of equity
-  // contributed, not a buy-and-hold index) — shares x-axis labels, the
-  // window selector, and the regimeBands plugin/regimeKeys with the main
-  // chart above (renderChart must run first each load() to set regimeKeys).
-  // Markers (session 2026-10-17): the ticker chosen at its entry date and each
+  // Separate panel, separate y-axis unit (percentage points of equity contributed, not a buy-and-hold index) — shares
+  // x-axis labels, the window selector, and the regimeBands plugin/regimeKeys with the main chart (renderChart must run
+  // first each load() to set regimeKeys). Markers (session 2026-10-17): the ticker chosen at its entry date and each
   // closed trade at its close date, sitting ON the contribution line.
   function renderSleeveChart(data) {
     const canvas = document.getElementById("sleeveChart");
@@ -546,14 +752,7 @@
             },
           },
         },
-        scales: {
-          x: { ticks: { color: "#8a93a6", maxTicksLimit: 10 }, grid: { color: "#262c38" } },
-          y: {
-            ticks: { color: "#8a93a6", callback: (v) => `${v >= 0 ? "+" : ""}${Number(v).toFixed(2)}pp` },
-            grid: { color: "#262c38" },
-            title: { display: true, text: "percentage points of equity contributed", color: "#8a93a6" },
-          },
-        },
+        scales: baseScales("percentage points of equity contributed", (v) => `${v >= 0 ? "+" : ""}${Number(v).toFixed(2)}pp`),
       },
       plugins: [regimeBands, sleeveTickerLabels],
     };
@@ -565,64 +764,121 @@
     const byEl = document.getElementById("sleeve-by-ticker");
     const logEl = document.getElementById("sleeve-trade-log");
     const wrap = document.getElementById("sleeve-log-wrap");
-    if (!byEl || !logEl) return;
     const ST = window.SleeveTrades;
     const st = data.sleeve_trades;
     if (!ST || !st || !st.available) {
-      byEl.innerHTML = `<p class="muted">No flex trades recorded yet.</p>`;
+      byEl.innerHTML = `<p class="eg-muted">No flex trades recorded yet.</p>`;
       logEl.innerHTML = "";
-      if (wrap) wrap.style.display = "none";
+      if (wrap) wrap.hidden = true;
       return;
     }
-    if (wrap) wrap.style.display = "";
+    if (wrap) wrap.hidden = false;
     byEl.innerHTML = ST.byTickerHtml(st);
     logEl.innerHTML = ST.tradeLogHtml(st);
   }
 
-  // Static legend for the leanRail track (Task B4) — shown whenever the
-  // series carries the `lean` field at all (even if every value is null in
-  // the current window), same convention as the always-shown bandnote caption
-  // above the main chips row.
+  // Static legend for the leanRail track (Task B4) — shown whenever the series carries the `lean` field at all.
   function renderLeanLegend(data) {
     const el = document.getElementById("lean-legend");
-    if (!el) return;
     const series = data.series || [];
-    const hasLeanData = series.some(p => "lean" in p);
-    if (!hasLeanData) { el.innerHTML = ""; return; }
+    if (!series.some(p => "lean" in p)) { el.innerHTML = ""; return; }
     el.innerHTML =
-      `<span>Bottom rail: transition lean (projected quadrant), colored by quadrant at higher opacity than the band above</span>` +
+      `<span>Shaded bands = favored quadrant(s) that day. Bottom rail = transition lean (projected quadrant):</span>` +
       `<span><span class="swatch-rail inert"></span> inert — gate-blocked, not buyable</span>` +
-      `<span><span class="swatch-rail unknown"></span> lean — deployability unknown (pre-2026-08-21 history)</span>`;
+      `<span><span class="swatch-rail unknown"></span> deployability unknown (pre-2026-08-21 history)</span>`;
   }
 
+  // ------------------------------------------------------------------------------------------- Holdings tab
   function renderTable(data) {
     const tbody = document.querySelector("#valuations tbody");
     const rows = data.holdings || [];
     if (!rows.length) {
-      tbody.innerHTML = `<tr><td colspan="7" class="muted">No holdings.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="7" class="eg-muted">No holdings.</td></tr>`;
       return;
     }
     tbody.innerHTML = rows.map(h => `
       <tr>
-        <td><strong>${h.ticker}</strong></td>
-        <td>${fmtQty(h.quantity)}</td>
-        <td>${h.weight_pct != null ? h.weight_pct.toFixed(2) + "%" : "—"}</td>
-        <td>${fmtMoney(h.cost_basis)}</td>
-        <td>${fmtMoney(h.market_value)}</td>
-        <td class="${cls(h.total_gain)}">${fmtMoney(h.total_gain)} <span class="muted">(${fmtPct(h.total_gain_pct)})</span></td>
-        <td class="muted">${h.dividends_gain == null ? "—" : fmtMoney(h.dividends_gain)}</td>
+        <td><strong>${esc(h.ticker)}</strong></td>
+        <td class="r">${fmtQty(h.quantity)}</td>
+        <td class="r">${h.weight_pct != null ? h.weight_pct.toFixed(2) + "%" : "—"}</td>
+        <td class="r">${fmtMoney(h.cost_basis)}</td>
+        <td class="r">${fmtMoney(h.market_value)}</td>
+        <td class="r ${cls(h.total_gain)}">${fmtMoney(h.total_gain)} <span class="eg-muted">(${fmtPct(h.total_gain_pct)})</span></td>
+        <td class="r eg-muted">${h.dividends_gain == null ? "—" : fmtMoney(h.dividends_gain)}</td>
       </tr>`).join("");
   }
 
-  // Wire window-tab buttons.
+  function renderAlloc(data) {
+    const el = document.getElementById("pf-alloc");
+    const rows = data.holdings || [];
+    const series = data.series || [];
+    const cashPt = lastWhere(series, (p) => isNum(p.cash_pct));
+    if (!rows.length) { el.innerHTML = `<h3>Allocation</h3><p class="eg-muted eg-small">No holdings.</p>`; return; }
+    const totMv = rows.reduce((a, h) => a + (h.market_value || 0), 0);
+    const totCost = rows.reduce((a, h) => a + (h.cost_basis || 0), 0);
+    const totGain = rows.reduce((a, h) => a + (isNum(h.total_gain) ? h.total_gain : 0), 0);
+    const winners = rows.filter((h) => isNum(h.total_gain) && h.total_gain > 0).length;
+    const maxW = Math.max(1, ...rows.map((h) => h.weight_pct || 0));
+    el.innerHTML = `<h3>Allocation</h3>` +
+      `<dl class="pf-stats">` +
+      `<dt>Invested value</dt><dd>${fmtMoney0(totMv)}</dd>` +
+      `<dt>Cost basis</dt><dd>${fmtMoney0(totCost)}</dd>` +
+      `<dt>Unrealised gain</dt><dd class="${cls(totGain)}">${fmtMoney0(totGain)} (${fmtPct(totCost ? totGain / totCost * 100 : null)})</dd>` +
+      `<dt>Positions up / down</dt><dd>${winners} / ${rows.length - winners}</dd>` +
+      (cashPt ? `<dt>Cash (of equity)</dt><dd>${fmtPctU(cashPt.cash_pct)}</dd>` : "") +
+      `</dl>` +
+      `<span class="eg-small eg-muted">Weight of invested value</span>` +
+      `<ul class="pf-bars">${rows.map((h) =>
+        `<li><span class="lab"><span>${esc(h.ticker)}</span></span><span class="val">${fmtPctU(h.weight_pct)}</span>` +
+        `<span class="track"><span class="fill" style="left:0;width:${(h.weight_pct || 0) / maxW * 100}%;background:${PF_COLOR}"></span></span></li>`).join("")}</ul>`;
+  }
+
+  // ------------------------------------------------------------------------------------------------ sub-tabs
+  const TABS = ["overview", "regimes", "sleeve", "holdings"];
+  function showTab(name, focus) {
+    if (!TABS.includes(name)) name = "overview";
+    TABS.forEach((t) => {
+      const btn = document.getElementById(`tab-btn-${t}`);
+      const panel = document.getElementById(`tab-${t}`);
+      const on = t === name;
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+      btn.tabIndex = on ? 0 : -1;
+      panel.hidden = !on;
+      if (on && focus) btn.focus();
+    });
+    if (location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
+    // Charts built while their panel was hidden have zero size; resize once visible.
+    requestAnimationFrame(() => [chart, ddChart, sleeveChart].forEach((c) => c && c.resize()));
+  }
+
+  const tablist = document.getElementById("pf-tabs");
+  tablist.addEventListener("click", (e) => {
+    const btn = e.target.closest("[role=tab]");
+    if (btn) showTab(btn.dataset.tab);
+  });
+  tablist.addEventListener("keydown", (e) => {
+    const cur = TABS.findIndex((t) => document.getElementById(`tab-btn-${t}`).getAttribute("aria-selected") === "true");
+    let next = null;
+    if (e.key === "ArrowRight") next = (cur + 1) % TABS.length;
+    else if (e.key === "ArrowLeft") next = (cur - 1 + TABS.length) % TABS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = TABS.length - 1;
+    if (next != null) { e.preventDefault(); showTab(TABS[next], true); }
+  });
+  document.addEventListener("click", (e) => {
+    const link = e.target.closest("[data-goto]");
+    if (link) { showTab(link.dataset.goto); window.scrollTo({ top: tablist.offsetTop - 16, behavior: "smooth" }); }
+  });
+  window.addEventListener("hashchange", () => showTab(location.hash.slice(1)));
+
+  // Window buttons.
   document.getElementById("window-tabs").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-window]");
     if (!btn) return;
-    document.querySelectorAll("#window-tabs .btn").forEach(b => b.classList.remove("primary"));
-    btn.classList.add("primary");
+    document.querySelectorAll("#window-tabs [data-window]").forEach((b) => b.setAttribute("aria-pressed", b === btn ? "true" : "false"));
     load(btn.dataset.window);
   });
 
-  // Initial load = 1Y.
+  showTab(location.hash.slice(1) || "overview");
   load("1Y");
 })();

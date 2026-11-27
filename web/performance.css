@@ -1,0 +1,94 @@
+/* Performance tab (performance.html) — builds on easygrid.css (panels, keys, buttons, tables) so the two tabs read as one
+   system. Wider than EasyGrid's 1280px: the page pairs every main chart with a 380px summary rail, which uses the side
+   space a single centered column left empty on wide monitors. Series colours are unchanged from performance.js. */
+.pf-main { max-width: 1680px; }
+.pf-headctl { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.pf-headctl .eg-btn { min-height: 38px; padding: 0 12px; }
+.pf-sub { margin: 4px 0 0; }
+
+/* Key numbers: six cards in one row on wide screens. */
+.pf-keys { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.pf-keys .num.pos, .pf-pos { color: #2bb673; }
+.pf-keys .num.neg, .pf-neg { color: #e0524d; }
+.eg-key .word.sm { font-size: 18px; }
+
+/* Sub-tabs. */
+.pf-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #262c38; }
+.pf-tabs [role="tab"] {
+  min-height: 44px; padding: 0 18px; background: transparent; color: #9aa3b5; border: 0;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; font: inherit; font-size: 15px; font-weight: 500; cursor: pointer;
+}
+.pf-tabs [role="tab"]:hover { color: #e6e8ee; }
+.pf-tabs [role="tab"][aria-selected="true"] { color: #e6e8ee; border-bottom-color: #4f8cff; }
+.pf-tabs [role="tab"]:focus-visible { outline: 2px solid #4f8cff; outline-offset: -2px; border-radius: 6px 6px 0 0; }
+.pf-panel { display: flex; flex-direction: column; gap: 24px; }
+.pf-panel[hidden] { display: none; }
+
+/* Main column + summary rail. */
+.pf-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 24px; align-items: start; }
+.pf-grid.pf-grid-left { grid-template-columns: 380px minmax(0, 1fr); }
+.pf-rail { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.pf-main-col { min-width: 0; }
+.pf-stack { display: flex; flex-direction: column; gap: 24px; }
+.pf-chart-tall { height: 460px; }
+.eg-swatch.dashed.pf-dash-red { background: repeating-linear-gradient(90deg, #e0524d 0 6px, transparent 6px 10px) !important; }
+
+/* Ranked bars (quadrant baskets, allocation, regime time). */
+.pf-bars { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.pf-bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; font-size: 14px; }
+.pf-bars .lab { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pf-bars .lab span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf-bars .val { font-family: 'IBM Plex Mono', ui-monospace, monospace; text-align: right; }
+.pf-bars .track { grid-column: 1 / -1; position: relative; height: 6px; background: #262c38; border-radius: 3px; overflow: hidden; }
+.pf-bars .fill { position: absolute; top: 0; bottom: 0; border-radius: 3px; }
+.pf-bars .track.centered::after { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: #9aa3b5; }
+.pf-bars li.best .lab { font-weight: 600; }
+.pf-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+
+/* Stat list (rail cards). */
+.pf-stats { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; font-size: 14px; margin: 0; }
+.pf-stats dt { color: #9aa3b5; }
+.pf-stats dd { margin: 0; text-align: right; font-family: 'IBM Plex Mono', ui-monospace, monospace; }
+.pf-regime-big { display: flex; flex-direction: column; gap: 6px; font-size: 20px; font-weight: 600; }
+.pf-regime-big > span { display: flex; align-items: center; gap: 10px; }
+.pf-regime-big .pf-swatch { width: 14px; height: 14px; }
+.pf-regime-word { display: flex; flex-direction: column; gap: 2px; }
+.pf-regime-word > span { display: flex; align-items: center; gap: 8px; }
+
+/* Scorecard cards (Regimes tab). */
+.pf-cards4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.pf-qcard { border: 1px solid #262c38; border-top: 3px solid var(--q); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.pf-qcard .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; }
+.pf-qcard .big { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: 26px; }
+.pf-qcard .sub { color: #9aa3b5; font-size: 13px; }
+.pf-qcard .badge.suspect { margin-left: 0; }
+
+.pf-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; color: #c6ccd8; }
+.pf-warn { border: 1px solid #5a4a1a; background: #2a2510; border-radius: 8px; padding: 10px 12px; color: #e6d9a8; }
+.pf-link { background: none; border: 0; padding: 0; color: #4f8cff; font: inherit; font-size: 13px; cursor: pointer; align-self: flex-start; }
+.pf-link:hover { text-decoration: underline; }
+
+/* Lean legend sits inside the chart panel now. */
+.pf .lean-legend { margin: 0; }
+
+/* Sleeve/holdings tables inherit easygrid's table look. */
+.pf .sleeve-table { background: transparent; border: 0; font-size: 14px; }
+.pf .sleeve-table th { background: transparent; color: #9aa3b5; font-weight: 500; }
+.pf .sleeve-table td, .pf .sleeve-table th { border-bottom: 1px solid #1f2430; }
+.pf .sleeve-table tr.total td { background: #1d2330; }
+.pf .eg-table td.r, .pf .eg-table th.r { text-align: right; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1100px) {
+  .pf-grid, .pf-grid.pf-grid-left { grid-template-columns: minmax(0, 1fr); }
+  .pf-rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .pf-chart-tall { height: 380px; }
+}
+@media (max-width: 640px) {
+  .pf-keys, .pf .eg-keys { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .pf .eg-key { padding: 14px; }
+  .pf .eg-key .num { font-size: 20px; }
+  .pf-headctl .eg-range { flex-wrap: wrap; }
+  .pf-chart-tall { height: 300px; }
+  .pf-tabs [role="tab"] { padding: 0 12px; font-size: 14px; }
+  .pf-rail { display: flex; }
+}

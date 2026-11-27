@@ -4,75 +4,181 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Performance &middot; Portfolio Automation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/easygrid.css" />
+  <link rel="stylesheet" href="/performance.css" />
 </head>
-<body>
+<body class="eg pf">
   <header class="topnav">
     <strong>Portfolio Automation</strong>
     <nav>
       <a href="/today.html">Today</a>
       <a href="/history.html">History</a>
       <a href="/portfolio.html">Portfolio</a>
-      <a href="/performance.html" class="active">Performance</a>
+      <a href="/performance.html" class="active" aria-current="page">Performance</a>
       <a href="/easygrid.html">EasyGrid</a>
     </nav>
     <span id="user" class="user"></span>
   </header>
-  <main class="container">
-    <h1>Portfolio &amp; Dalio quadrants vs S&amp;P 500</h1>
-    <p class="muted" style="margin-top:-.5rem">Quadrant lines are equal-weight baskets of each regime's concentrate names (Q1 Goldilocks, Q2 Reflation, Q3 Stagflation, Q4 Deflation), indexed to the window start. Click legend entries to show/hide lines.</p>
 
-    <div id="window-tabs" class="window-tabs">
-      <button class="btn" data-window="YTD">YTD</button>
-      <button class="btn" data-window="3M">3M</button>
-      <button class="btn" data-window="6M">6M</button>
-      <button class="btn primary" data-window="1Y">1Y</button>
-      <button class="btn" data-window="2Y">2Y</button>
-      <button class="btn" data-window="3Y">3Y</button>
-      <span id="perf-summary" class="muted" style="margin-left:1rem"></span>
-    </div>
-
-    <div id="quad-summary" class="quad-summary"></div>
-    <div id="quad-accountability" class="quad-accountability"></div>
-
-    <div class="chart-wrap">
-      <canvas id="perfChart" height="120"></canvas>
-    </div>
-    <div id="lean-legend" class="lean-legend muted"></div>
-
-    <h2 style="margin-top:1.5rem">Flex catalyst sleeve</h2>
-    <p class="muted" style="margin-top:-.5rem">Contribution to total equity from the intraday catalyst sleeve, cumulative from the window start — a separate panel because this is NOT a buy-and-hold index like the chart above (the sleeve is intermittently deployed and flat much of the time). <span id="sleeve-summary"></span></p>
-    <div class="chart-wrap" style="height:280px">
-      <canvas id="sleeveChart" height="80"></canvas>
-    </div>
-
-    <div id="sleeve-trades" class="sleeve-block">
-      <h3>By ticker <span class="muted">&mdash; since inception, independent of the window selector</span></h3>
-      <div id="sleeve-by-ticker"></div>
-      <div id="sleeve-log-wrap">
-        <h3>Trades</h3>
-        <div id="sleeve-trade-log"></div>
+  <main class="eg-main pf-main">
+    <div class="eg-head">
+      <div>
+        <h1>Performance</h1>
+        <p>Core paper account against the S&amp;P 500 and the four Dalio quadrant baskets.</p>
       </div>
-      <p class="muted" id="sleeve-trades-note">Chart markers: &#9671; a ticker was chosen (entered), &#9650; a trade closed in profit, &#9660; a trade closed at a loss, &#9679; closed with P&amp;L unavailable. Gain % = realised P&amp;L &divide; cost of the shares sold, summed over a ticker's closed trades (not an average of trade returns, not annualised). Contribution = each trade's P&amp;L as a share of the account's equity on its close date. Open positions show no P&amp;L here &mdash; their unrealised P&amp;L is inside the line above. No win rate or Sharpe is shown at any sample size.</p>
+      <div class="pf-headctl">
+        <div role="group" aria-label="Window" class="eg-range" id="window-tabs">
+          <button type="button" class="eg-btn" data-window="YTD" aria-pressed="false">YTD</button>
+          <button type="button" class="eg-btn" data-window="3M" aria-pressed="false">3M</button>
+          <button type="button" class="eg-btn" data-window="6M" aria-pressed="false">6M</button>
+          <button type="button" class="eg-btn" data-window="1Y" aria-pressed="true">1Y</button>
+          <button type="button" class="eg-btn" data-window="2Y" aria-pressed="false">2Y</button>
+          <button type="button" class="eg-btn" data-window="3Y" aria-pressed="false">3Y</button>
+        </div>
+        <span class="eg-chip" id="pf-asof">As of …</span>
+      </div>
     </div>
 
-    <h2 style="margin-top:2rem">Holdings valuation</h2>
-    <p class="muted" style="margin-top:-.5rem">As of <span id="as-of">—</span>. Dividends not yet tracked — coming soon.</p>
-    <table id="valuations">
-      <thead>
-        <tr>
-          <th>Ticker</th>
-          <th>Qty</th>
-          <th>Weight</th>
-          <th>Cost basis</th>
-          <th>Current value</th>
-          <th>Total gain</th>
-          <th>Dividends gain</th>
-        </tr>
-      </thead>
-      <tbody><tr><td colspan="7" class="muted">Loading…</td></tr></tbody>
-    </table>
+    <p class="eg-error" id="pf-error" role="alert" hidden></p>
+
+    <section aria-label="Key numbers" class="eg-keys pf-keys" id="pf-keys"></section>
+
+    <div role="tablist" aria-label="Performance views" class="pf-tabs" id="pf-tabs">
+      <button type="button" role="tab" id="tab-btn-overview" aria-controls="tab-overview" aria-selected="true" data-tab="overview">Overview</button>
+      <button type="button" role="tab" id="tab-btn-regimes" aria-controls="tab-regimes" aria-selected="false" tabindex="-1" data-tab="regimes">Regimes</button>
+      <button type="button" role="tab" id="tab-btn-sleeve" aria-controls="tab-sleeve" aria-selected="false" tabindex="-1" data-tab="sleeve">Flex sleeve</button>
+      <button type="button" role="tab" id="tab-btn-holdings" aria-controls="tab-holdings" aria-selected="false" tabindex="-1" data-tab="holdings">Holdings</button>
+    </div>
+
+    <!-- ============================================================== Overview -->
+    <section role="tabpanel" id="tab-overview" aria-labelledby="tab-btn-overview" class="pf-panel">
+      <div class="pf-grid">
+        <div class="pf-stack pf-main-col">
+          <section aria-label="Portfolio vs S&amp;P 500" class="eg-panel">
+          <div class="eg-toolbar">
+            <h2>Portfolio vs S&amp;P 500 and quadrant baskets</h2>
+            <span class="eg-small eg-muted">Indexed to the window start. Click a legend entry to show or hide a line.</span>
+          </div>
+          <div class="eg-chart pf-chart-tall"><canvas id="perfChart"></canvas></div>
+          <div id="lean-legend" class="lean-legend eg-small eg-muted"></div>
+          </section>
+
+          <section aria-label="Below its own peak" class="eg-panel">
+            <h2>How far below its own peak</h2>
+            <div class="eg-legend">
+              <span><span class="eg-swatch" style="background:#4f8cff"></span>Portfolio</span>
+              <span><span class="eg-swatch dashed pf-dash-red"></span>S&amp;P 500</span>
+            </div>
+            <div class="eg-chart short"><canvas id="ddChart"></canvas></div>
+          </section>
+        </div>
+
+        <aside class="pf-rail" aria-label="Window summary">
+          <section class="eg-panel" id="pf-regime-now"></section>
+          <section class="eg-panel" id="pf-quad-rank"></section>
+          <section class="eg-panel" id="pf-book"></section>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============================================================== Regimes -->
+    <section role="tabpanel" id="tab-regimes" aria-labelledby="tab-btn-regimes" class="pf-panel" hidden>
+      <section class="eg-panel">
+        <div>
+          <h2>Regime-call scorecard</h2>
+          <p class="eg-small eg-muted pf-sub">Excess vs SPY earned only on sessions each quadrant was favored &mdash; did picking it add value? This is about our picking, not the basket.</p>
+        </div>
+        <div class="pf-cards4" id="quad-accountability"></div>
+      </section>
+
+      <div class="pf-grid">
+        <section class="eg-panel pf-main-col">
+          <div>
+            <h2>Quadrant baskets this window</h2>
+            <p class="eg-small eg-muted pf-sub">Equal-weight basket of each regime's concentrate names. These carry no cash, flex, or international sleeve &mdash; not an achievable alternative to the book.</p>
+          </div>
+          <div class="eg-table-wrap" id="quad-summary"></div>
+          <div id="quad-notes" class="eg-small eg-muted"></div>
+        </section>
+        <aside class="pf-rail">
+          <section class="eg-panel" id="pf-regime-time"></section>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ============================================================== Flex sleeve -->
+    <section role="tabpanel" id="tab-sleeve" aria-labelledby="tab-btn-sleeve" class="pf-panel" hidden>
+      <section aria-label="Flex sleeve numbers" class="eg-keys" id="sleeve-keys"></section>
+
+      <section class="eg-panel">
+        <div>
+          <h2>Flex catalyst sleeve &mdash; contribution to total equity</h2>
+          <p class="eg-small eg-muted pf-sub">Cumulative from the window start. Not a buy-and-hold index: the sleeve is deployed intermittently and flat much of the time. <span id="sleeve-summary"></span></p>
+        </div>
+        <div class="eg-chart"><canvas id="sleeveChart"></canvas></div>
+        <p class="eg-small eg-muted" id="sleeve-trades-note">Markers: &#9671; a ticker was chosen (entered), &#9650; closed in profit, &#9660; closed at a loss, &#9679; closed with P&amp;L unavailable.</p>
+      </section>
+
+      <div class="pf-grid">
+        <section class="eg-panel pf-main-col">
+          <h2>By ticker <span class="eg-small eg-muted">&mdash; since inception, independent of the window</span></h2>
+          <div id="sleeve-by-ticker"></div>
+        </section>
+        <aside class="pf-rail">
+          <section class="eg-panel">
+            <h3>How to read this</h3>
+            <ul class="pf-notes eg-small">
+              <li><strong>Gain %</strong> = realised P&amp;L &divide; cost of the shares sold, summed over a ticker's closed trades. Not an average of trade returns, not annualised.</li>
+              <li><strong>Contribution</strong> = each trade's P&amp;L as a share of the account's equity on its close date.</li>
+              <li>Open positions show no P&amp;L here; their unrealised P&amp;L is inside the line above.</li>
+              <li>No win rate or Sharpe is shown at any sample size.</li>
+            </ul>
+          </section>
+        </aside>
+      </div>
+
+      <section class="eg-panel" id="sleeve-log-wrap">
+        <h2>Trades</h2>
+        <div id="sleeve-trade-log"></div>
+      </section>
+    </section>
+
+    <!-- ============================================================== Holdings -->
+    <section role="tabpanel" id="tab-holdings" aria-labelledby="tab-btn-holdings" class="pf-panel" hidden>
+      <div class="pf-grid pf-grid-left">
+        <aside class="pf-rail">
+          <section class="eg-panel" id="pf-alloc"></section>
+        </aside>
+        <section class="eg-panel pf-main-col">
+          <div>
+            <h2>Holdings valuation</h2>
+            <p class="eg-small eg-muted pf-sub">As of <span id="as-of">&mdash;</span>. Dividends not yet tracked.</p>
+          </div>
+          <div class="eg-table-wrap">
+            <table class="eg-table" id="valuations">
+              <thead>
+                <tr>
+                  <th>Ticker</th>
+                  <th class="r">Qty</th>
+                  <th class="r">Weight</th>
+                  <th class="r">Cost basis</th>
+                  <th class="r">Current value</th>
+                  <th class="r">Total gain</th>
+                  <th class="r">Dividends</th>
+                </tr>
+              </thead>
+              <tbody><tr><td colspan="7" class="eg-muted">Loading…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </section>
   </main>
+
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="/app.js" defer></script>
   <script src="/sleeve_trades.js" defer></script>
