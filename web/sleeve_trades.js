@@ -48,6 +48,8 @@
 
   const EXIT_LABELS = {
     stop_fill: "Stop hit",
+    closed_unconfirmed: "Closed (no sell fill found)",
+    late_fill: "Sold later (broker fill matched)",
     time_stop: "Time stop",
     take_profit: "Take profit",
     scale_out: "Scale-out",

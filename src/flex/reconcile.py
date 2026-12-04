@@ -95,6 +95,11 @@ def reconcile_ledger(
             del new_ledger[symbol]
             continue
 
+        # Visible at the broker again → a prior tick's "position gone, no sell
+        # fill" was a bad read, not a close (2026-11-30, NEE incident). Resume
+        # normal management, including the no-naked-long stop below.
+        entry.pop("close_unconfirmed_since", None)
+
         # Partial fill (entry or scale-out) → reconcile qty to broker truth.
         if abs(held - _num(entry.get("qty_current"))) > _QTY_EPS:
             repairs.append({

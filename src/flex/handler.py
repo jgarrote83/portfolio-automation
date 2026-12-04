@@ -66,30 +66,63 @@ def run_flex_intraday(date_str: str | None = None, dry_run: bool = False) -> dic
         positions = client.list_positions()
         open_orders = client.list_orders("open", 500)
     except Exception:  # noqa: BLE001
-        logger.exception("Could not read positions/orders — skipping reconciliation")
-        positions, open_orders = [], []
+        # 2026-11-30: this used to fall through with positions=[] — and reconcile
+        # reads an empty position list as "every flex position closed at the
+        # broker", recording a fill-less close for each and dropping the rows.
+        # A failed read is not evidence of anything: skip the whole tick.
+        logger.exception("Could not read positions/orders — tick SKIPPED, ledger left as-is")
+        decisions["reconcile"] = {"skipped": "broker_read_failed"}
+        _persist(today, decisions, ledger=ledger, executions=executions, market_closed=False)
+        return {"status": "broker_read_failed", "date": today}
 
     ledger, exits_to_record, repairs, orphan_orders = reconcile_ledger(ledger, positions, open_orders)
     decisions["reconcile"] = {
         "repairs": repairs,
-        "closed": [e["symbol"] for e in exits_to_record],
+        "closed": [],
+        "close_unconfirmed": [],
         "orphan_orders": orphan_orders,
     }
+    kept_unconfirmed: set[str] = set()
     for ex in exits_to_record:
+        sym, entry = ex["symbol"], ex["entry"]
+        activities, confirmed = _broker_close_evidence(client, entry, sym)
+        exit_reason = "stop_fill"
+        if not confirmed:
+            since = entry.get("close_unconfirmed_since") or today
+            if _days_between(since, today) < _UNCONFIRMED_CLOSE_GRACE_DAYS:
+                ledger[sym] = {**entry, "close_unconfirmed_since": since}
+                kept_unconfirmed.add(sym)
+                decisions["reconcile"]["close_unconfirmed"].append({"symbol": sym, "since": since})
+                logger.error(
+                    "%s missing from broker positions but NO broker sell fill since entry %s — "
+                    "close NOT recorded; row kept (unmanaged) since %s and re-checked every tick",
+                    sym, entry.get("entry_date"), since)
+                continue
+            # Grace exhausted: close it, honestly labelled — never as a "Stop hit".
+            exit_reason = "closed_unconfirmed"
+            logger.error("%s: no broker sell fill after %d days — closing as %s",
+                         sym, _UNCONFIRMED_CLOSE_GRACE_DAYS, exit_reason)
+        decisions["reconcile"]["closed"].append(sym)
         trade = None
         try:
-            trade = _finalize_closed_trade(client, ex["entry"], ex["symbol"], "stop_fill", today)
+            trade = _finalize_closed_trade(client, entry, sym, exit_reason, today, activities=activities)
         except Exception as cte:  # noqa: BLE001
-            logger.exception("closed-trade finalize failed for %s (broker-truth path)", ex["symbol"])
-            _record_closed_trade_write_failure(decisions, ex["symbol"], "stop_fill", cte)
+            logger.exception("closed-trade finalize failed for %s (broker-truth path)", sym)
+            _record_closed_trade_write_failure(decisions, sym, exit_reason, cte)
         _record_trade_history(
-            today, ex["symbol"], "sell", int(ex["entry"].get("qty_current") or 0),
-            status="closed_at_broker", extra=_trade_history_extra(trade),
+            today, sym, "sell", int(entry.get("qty_current") or 0),
+            status="closed_at_broker" if confirmed else exit_reason,
+            extra=_trade_history_extra(trade),
         )
+    if kept_unconfirmed:
+        # Their stops are still the row's own: keep them out of the orphan sweep.
+        orphan_orders = [o for o in orphan_orders if o.get("symbol") not in kept_unconfirmed]
+        decisions["reconcile"]["orphan_orders"] = orphan_orders
     if not dry_run:
         for rep in repairs:
             _apply_repair(client, rep, today, decisions, executions)
         _sweep_orphan_orders(client, orphan_orders, decisions)
+        _repair_late_fills(client, positions, ledger, today, decisions)
     write_ledger(ledger)
 
     # ── STEP 1 — clock gate (closed → free no-op) ────────────────────────────
@@ -145,6 +178,13 @@ def run_flex_intraday(date_str: str | None = None, dry_run: bool = False) -> dic
     # ── STEP 4 — management (every in-hours tick) ────────────────────────────
     for sym in list(ledger.keys()):
         entry = ledger[sym]
+        # A row kept because its broker close is unconfirmed has no visible
+        # position this tick: never issue exit orders against it (a sell with
+        # no shares would open a short). Reconcile clears the flag the moment
+        # the position is visible again.
+        if entry.get("close_unconfirmed_since"):
+            decisions["exits"].append({"symbol": sym, "next_action": "close_unconfirmed"})
+            continue
         # Task E release-driven exit: a conviction-path hold whose collector-
         # side hysteresis has fully released (no longer in today's active[]
         # list) exits HERE, bypassing the mechanical exit_state entirely — its
@@ -375,9 +415,7 @@ def _act_on_exit(client, ledger, sym, st, today, decisions, executions) -> None:
             qty = int(st.get("scale_out_qty") or entry.get("qty_current") or 0)
             _cancel_stops(client, entry)
             if qty > 0:
-                order = client.submit_order(
-                    sym, qty, "sell", order_type="market", time_in_force="day",
-                    client_order_id=_coid(today, sym, "tstop"))
+                order = _exit_sell(client, entry, sym, qty, today, "tstop")
                 _issued(decisions, executions, sym, "time_stop", order)
                 fill_price = _order_fill_price(client, order.get("id"))
                 extra_fill = {"date": today, "qty": qty, "price": fill_price, "reason": "time_stop"}
@@ -395,9 +433,7 @@ def _act_on_exit(client, ledger, sym, st, today, decisions, executions) -> None:
         elif action == "scale_out":
             qty = int(st.get("scale_out_qty") or 0)
             if qty > 0:
-                order = client.submit_order(
-                    sym, qty, "sell", order_type="market", time_in_force="day",
-                    client_order_id=_coid(today, sym, "scale"))
+                order = _exit_sell(client, entry, sym, qty, today, "scale")
                 _issued(decisions, executions, sym, "scale_out", order)
                 fill_price = _order_fill_price(client, order.get("id"))
                 entry.setdefault("fills", []).append(
@@ -517,6 +553,100 @@ def _cancel_stops(client, entry) -> None:
             logger.warning("cancel stop %s failed", oid)
 
 
+# Alpaca's "insufficient qty available for order" 403 — the shares exist but are
+# reserved (`held_for_orders`) by the order ids it lists in `related_orders`.
+_ALPACA_INSUFFICIENT_QTY = 40310000
+_CANCEL_SETTLE_POLLS = 6          # × _CANCEL_SETTLE_SLEEP_S ≈ 3 s max per exit
+_CANCEL_SETTLE_SLEEP_S = 0.5
+_ORDER_FINAL = ("canceled", "filled", "expired", "rejected", "done_for_day")
+
+
+def _orders_holding_shares(exc: Exception) -> list[str]:
+    """The `related_orders` of an Alpaca insufficient-qty 403, else []."""
+    resp = getattr(exc, "response", None)
+    if resp is None or getattr(resp, "status_code", None) != 403:
+        return []
+    try:
+        body = resp.json()
+    except Exception:  # noqa: BLE001
+        return []
+    if not isinstance(body, dict) or body.get("code") != _ALPACA_INSUFFICIENT_QTY:
+        return []
+    return [str(i) for i in (body.get("related_orders") or []) if i]
+
+
+def _is_own_order(client, entry: dict, order_id: str) -> bool:
+    """True only for an order this engine provably placed: an id on the ledger
+    row, or a `FLEXC-`/`flex-` client_order_id. A core-executor, C5 or DayTrade
+    (`FLEXD-`) order is never ours — same scoping doctrine as the orphan sweep."""
+    if order_id in {str(i) for i in (entry.get("order_ids") or [])}:
+        return True
+    try:
+        o = client.get_order(order_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("ownership lookup for order %s failed", order_id)
+        return False
+    return _is_flex_catalyst_order_id(str(o.get("client_order_id") or ""))
+
+
+def _await_final(client, order_ids: list[str]) -> None:
+    """Best-effort wait until each cancelled order reports a final status, so the
+    shares it reserved are released before the retry. Never raises."""
+    import time
+    pending = list(order_ids)
+    for _ in range(_CANCEL_SETTLE_POLLS):
+        still = []
+        for oid in pending:
+            try:
+                if str(client.get_order(oid).get("status") or "").lower() not in _ORDER_FINAL:
+                    still.append(oid)
+            except Exception:  # noqa: BLE001
+                still.append(oid)
+        pending = still
+        if not pending:
+            return
+        time.sleep(_CANCEL_SETTLE_SLEEP_S)
+
+
+def _exit_sell(client, entry: dict, sym: str, qty: int, today: str, kind: str) -> dict:
+    """Market DAY sell for a flex exit (time stop, scale-out, conviction release).
+
+    2026-11-30 fix (NEE incident): on 2026-11-04 NEE's time-stop sell was rejected
+    every tick all afternoon with a 403 "insufficient qty available (requested 75,
+    available 0)" — all 75 shares were reserved by order 29a492d3…, which was not
+    on the ledger row, so `_cancel_stops` never cancelled it. The exit never went
+    through. Now, on that specific 403, every order Alpaca names as holding the
+    shares is cancelled IF it is provably flex's own (`_is_own_order`), and the
+    sell is retried once. If ANY holding order belongs to another engine, nothing
+    is cancelled and the original error is re-raised (logged loudly): flex never
+    touches another engine's orders.
+    """
+    def _submit() -> dict:
+        return client.submit_order(
+            sym, qty, "sell", order_type="market", time_in_force="day",
+            client_order_id=_coid(today, sym, kind))
+
+    try:
+        return _submit()
+    except Exception as e:  # noqa: BLE001
+        holding = _orders_holding_shares(e)
+        if not holding:
+            raise
+        foreign = [oid for oid in holding if not _is_own_order(client, entry, oid)]
+        if foreign:
+            logger.error(
+                "%s %s blocked: shares reserved by order(s) %s that flex did not place — "
+                "not cancelling another engine's order; needs a human", sym, kind, foreign)
+            raise
+        for oid in holding:
+            client.cancel_order(oid)
+        _await_final(client, holding)
+        logger.warning(
+            "%s %s: cancelled flex's own order(s) %s that reserved the shares; retrying the sell",
+            sym, kind, holding)
+        return _submit()
+
+
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
@@ -616,9 +746,7 @@ def _act_on_release_exit(client, ledger, sym, today, decisions, executions) -> N
     try:
         _cancel_stops(client, entry)
         if qty > 0:
-            order = client.submit_order(
-                sym, qty, "sell", order_type="market", time_in_force="day",
-                client_order_id=_coid(today, sym, "release"))
+            order = _exit_sell(client, entry, sym, qty, today, "release")
             _issued(decisions, executions, sym, "conviction_released", order)
             fill_price = _order_fill_price(client, order.get("id"))
             extra_fill = {"date": today, "qty": qty, "price": fill_price, "reason": "conviction_released"}
@@ -692,7 +820,84 @@ def _record_closed_trade_write_failure(decisions, symbol, exit_reason, error) ->
     })
 
 
-def _finalize_closed_trade(client, entry, symbol, exit_reason, today, extra_fill=None) -> dict | None:
+_UNCONFIRMED_CLOSE_GRACE_DAYS = 7   # calendar days a fill-less "position gone" row is kept
+_LATE_FILL_LOOKBACK_DAYS = 90       # fill-less closes older than this are left alone
+
+
+def _repair_late_fills(client, positions: list[dict], ledger: dict, today: str, decisions: dict) -> None:
+    """Attach the real broker sale to closed trades recorded with no sell fill.
+
+    2026-11-30 NEE fix: the 2026-11-04 NEE record ("Stop hit", no exit, no P&L)
+    was written while the broker still held the 75 shares; they were sold later
+    (~2026-11-09) by another path, so the sleeve's realised P&L silently omits
+    that trade. Each tick, every such record from the last 90 days whose symbol
+    the broker no longer holds is matched to the broker sell fills since its
+    entry (`flex_trades.attribute_late_sells`) and rewritten in place once the
+    sells cover its full quantity. Bookkeeping only — never places an order.
+    Non-fatal: any failure is logged and retried next tick.
+    """
+    try:
+        closed = flex_trades.read_closed_trades()
+        cutoff = (date.fromisoformat(today) - timedelta(days=_LATE_FILL_LOOKBACK_DAYS)).isoformat()
+        todo = [t for t in closed if flex_trades.needs_late_fill_repair(t)
+                and str(t.get("closed_date") or "") >= cutoff and t.get("symbol")]
+        if not todo:
+            return
+        held = {str(p.get("symbol") or "").upper(): float(p.get("qty") or 0) for p in positions or ()}
+        # Later flex entries per symbol bound each trade's sell window, so a
+        # re-entry's sells are never attributed to an older trade.
+        entries: dict[str, list[str]] = {}
+        for t in closed:
+            entries.setdefault(str(t.get("symbol") or "").upper(), []).append(str(t.get("entry_date") or ""))
+        for sym, row in ledger.items():
+            entries.setdefault(sym.upper(), []).append(str(row.get("entry_date") or ""))
+        activities = client.get_activities("FILL", after=min(str(t.get("entry_date")) for t in todo))
+        for t in todo:
+            sym = str(t["symbol"]).upper()
+            later = sorted(d for d in entries.get(sym, []) if d > str(t.get("entry_date") or ""))
+            fixed = flex_trades.attribute_late_sells(
+                t, flex_trades.fills_from_activities(activities, sym, "sell"),
+                held.get(sym, 0.0), today, later_entry_date=later[0] if later else None)
+            if fixed and flex_trades.replace_closed_trade(fixed):
+                decisions.setdefault("late_fills_repaired", []).append(
+                    {"symbol": sym, "trade_id": fixed.get("trade_id"), "pnl_usd": fixed.get("pnl_usd")})
+                logger.warning("%s: fill-less close %s repaired from broker sells — pnl_usd=%s",
+                               sym, fixed.get("trade_id"), fixed.get("pnl_usd"))
+    except Exception:  # noqa: BLE001
+        logger.exception("late-fill repair failed (non-fatal)")
+
+
+def _days_between(a: str, b: str) -> int:
+    try:
+        return (date.fromisoformat(b) - date.fromisoformat(a)).days
+    except (TypeError, ValueError):
+        return 0
+
+
+def _broker_close_evidence(client, entry: dict, symbol: str) -> tuple[list[dict] | None, bool]:
+    """(activities, confirmed) for a ledger row whose position is missing at the broker.
+
+    2026-11-30 fix (NEE incident): on 2026-11-04 the post-close tick found NEE
+    missing from the positions read and recorded a "Stop hit" close with no exit
+    fill, then dropped the row — but the broker still held all 75 shares through
+    2026-11-09. A position is only treated as closed when broker FILL activity
+    shows sells since entry beyond what the row already recorded. A failed
+    activity lookup is NOT confirmation. `activities` is handed to
+    `_finalize_closed_trade` so it doesn't fetch twice (None = lookup failed).
+    """
+    try:
+        activities = client.get_activities("FILL", after=entry.get("entry_date"))
+    except Exception:  # noqa: BLE001
+        logger.exception("fill-activity lookup for %s failed — close stays unconfirmed", symbol)
+        return None, False
+    sells = flex_trades.fills_from_activities(activities, symbol, "sell")
+    recorded_qty = sum(float(f.get("qty") or 0) for f in (entry.get("fills") or []))
+    sold_qty = sum(float(s.get("qty") or 0) for s in sells)
+    return activities, sold_qty > recorded_qty + 1e-6
+
+
+def _finalize_closed_trade(client, entry, symbol, exit_reason, today, extra_fill=None,
+                           activities=None) -> dict | None:
     """Broker-truth trade close — the single funnel every close path routes
     through (Flex Sleeve Performance Ledger Task A). Reconciles the ledger
     row's own fill record against actual Alpaca FILL activity since entry,
@@ -707,11 +912,12 @@ def _finalize_closed_trade(client, entry, symbol, exit_reason, today, extra_fill
     occurred," not a silent drop).
     """
     entry_date = entry.get("entry_date") or today
-    try:
-        activities = client.get_activities("FILL", after=entry_date)
-    except Exception:  # noqa: BLE001
-        logger.exception("fill-activity lookup for %s failed", symbol)
-        activities = []
+    if activities is None:
+        try:
+            activities = client.get_activities("FILL", after=entry_date)
+        except Exception:  # noqa: BLE001
+            logger.exception("fill-activity lookup for %s failed", symbol)
+            activities = []
     buys = flex_trades.fills_from_activities(activities, symbol, "buy")
     sells = flex_trades.fills_from_activities(activities, symbol, "sell")
 

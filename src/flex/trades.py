@@ -63,6 +63,69 @@ def record_closed_trade(trade: dict) -> bool:
     return True
 
 
+def replace_closed_trade(trade: dict) -> bool:
+    """Overwrite the record with this ``trade_id`` in place (the only non-append
+    write — used solely by the late-fill repair). False if no such record."""
+    trades = read_closed_trades()
+    for i, t in enumerate(trades):
+        if t.get("trade_id") == trade.get("trade_id"):
+            trades[i] = trade
+            write_closed_trades(trades)
+            return True
+    return False
+
+
+def needs_late_fill_repair(trade: dict) -> bool:
+    """A close recorded with NO sell fill at all — the 2026-11-04 NEE shape: the
+    engine dropped the row while the broker still held the shares, which were
+    sold later by another path. Its P&L is missing, not zero."""
+    return not trade.get("fills") and trade.get("pnl_usd") is None \
+        and trade.get("pnl_unavailable_reason") == "no_fills_recorded" \
+        and not trade.get("late_fill_repaired_at")
+
+
+def attribute_late_sells(
+    trade: dict, sells: list[dict], held_qty: float, today: str,
+    later_entry_date: str | None = None,
+) -> dict | None:
+    """Pure: the repaired record for a fill-less close, or None if it can't be
+    repaired yet (2026-11-30 NEE fix).
+
+    Only when the broker no longer holds the symbol AND broker sell fills dated
+    on/after the trade's entry (and before any later flex entry in the same
+    symbol) cover the trade's full quantity. Those sells closed THIS trade's
+    shares — the separation set keeps flex symbols out of the core book, so no
+    other sleeve owns them. The record keeps its trade_id; the original close is
+    preserved in ``original_exit_reason`` / ``original_closed_date``.
+    """
+    if not needs_late_fill_repair(trade) or held_qty > _QTY_EPS:
+        return None
+    qty = float(trade.get("qty_initial") or 0)
+    entry_date = str(trade.get("entry_date") or "")
+    if qty <= _QTY_EPS or not entry_date:
+        return None
+    window = [s for s in sorted(sells or (), key=lambda f: f.get("date") or "")
+              if (s.get("date") or "") >= entry_date
+              and (later_entry_date is None or (s.get("date") or "") < later_entry_date)]
+    fills: list[dict] = []
+    remaining = qty
+    for s in window:
+        if remaining <= _QTY_EPS:
+            break
+        take = min(float(s.get("qty") or 0), remaining)
+        fills.append({"date": s.get("date"), "qty": take, "price": s.get("price"), "reason": "late_fill"})
+        remaining -= take
+    if remaining > _QTY_EPS:
+        return None                               # not fully sold yet: try again next tick
+    repaired = build_closed_trade(trade, fills, "late_fill", fills[-1]["date"])
+    repaired.update({
+        "original_exit_reason": trade.get("exit_reason"),
+        "original_closed_date": trade.get("closed_date"),
+        "late_fill_repaired_at": today,
+    })
+    return repaired
+
+
 def fills_from_activities(activities: list[dict], symbol: str, side: str) -> list[dict]:
     """Pure: broker FILL activities (``AlpacaClient.get_activities``) -> a
     chronological ``[{date, qty, price}, ...]`` list for one symbol+side.
