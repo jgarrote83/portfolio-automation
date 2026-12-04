@@ -176,7 +176,7 @@ def tick(monkeypatch):
     state = {"ledger": {}, "written": [], "history": [], "store": {}}
     monkeypatch.setattr(handler, "load_secrets", lambda: {"AlpacaApiKey": "k", "AlpacaApiSecret": "s"})
     monkeypatch.setattr(handler, "read_ledger", lambda: state["ledger"])
-    monkeypatch.setattr(handler, "write_ledger", lambda l: state["written"].append(dict(l)))
+    monkeypatch.setattr(handler, "write_ledger", lambda led: state["written"].append(dict(led)))
     monkeypatch.setattr(handler, "_persist", lambda *a, **k: None)
     monkeypatch.setattr(handler, "_record_trade_history",
                         lambda *a, **k: state["history"].append((a, k)))
