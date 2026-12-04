@@ -217,6 +217,43 @@ def test_approve_clean_apply_opens_pr(monkeypatch):
     assert updated["pr_number"] == 1
 
 
+def test_approve_real_row_shape_opens_pr_with_unmocked_approve(monkeypatch):
+    """2026-12-04 regression: a row exactly as src/learning/handler.py stores it (id only
+    in RowKey; evidence and falsifier_check as JSON strings) through the REAL
+    approve_proposal, with only the GitHub HTTP layer mocked. Before the fix this
+    raised KeyError 'id' on every Approve."""
+    original = "line one\nline two\nline three\n"
+    diff = "@@ -1,3 +1,3 @@\n line one\n-line two\n+line TWO\n line three\n"
+    rows = [{
+        "PartitionKey": "2026-11", "RowKey": "AMD-2026-11-27-2", "cycle": "2026-11-27",
+        "status": "pending", "class": 1, "title": "Cap stated confidence",
+        "target_file": "src/config/project-instructions.md", "diff": diff,
+        "evidence": json.dumps(["calibration 0.8-1.0 bucket hit 0.41 (n=22)", "second cite"]),
+        "falsifier_check": json.dumps({"metric": "a.b", "comparator": "lt", "threshold": 0.5, "baseline": 0.4}),
+        "falsifier": "f", "review_by": "2027-01-03",
+    }]
+    fake_service = _setup(monkeypatch, phase="3", proposals_rows=rows)
+    gh = swa_api.learning_github
+    calls = {}
+    monkeypatch.setattr(gh, "get_master_sha", lambda: "sha-master")
+    monkeypatch.setattr(gh, "fetch_raw_file", lambda path, ref="master": original)
+    monkeypatch.setattr(gh, "get_file_sha", lambda path, ref="master": "sha-file")
+    monkeypatch.setattr(gh, "create_branch", lambda b, s: calls.setdefault("branch", b))
+    monkeypatch.setattr(gh, "put_file", lambda b, p, c, m, s: calls.update(path=p, content=c))
+    monkeypatch.setattr(gh, "open_pull_request",
+                        lambda b, t, body: calls.update(body=body) or {"html_url": "https://pr/9", "number": 9})
+    resp = swa_api.learning_decision(_req("POST", "decision", {"id": "AMD-2026-11-27-2", "decision": "approve"}))
+    body = json.loads(resp.get_body())
+    assert resp.status_code == 200 and body["status"] == "approved"
+    assert calls["branch"] == "amend/2026-11-27-AMD-2026-11-27-2"
+    assert calls["path"] == "src/config/project-instructions.md"
+    assert calls["content"] == "line one\nline TWO\nline three\n"
+    assert "calibration 0.8-1.0 bucket hit 0.41 (n=22); second cite" in calls["body"]
+    stored = fake_service.tables["LearningProposals"].rows[0]
+    assert stored["status"] == "approved" and stored["pr_number"] == 9
+    assert "id" not in stored                         # the table row keeps its own shape
+
+
 def test_decision_unknown_proposal_404(monkeypatch):
     _setup(monkeypatch, phase="3", proposals_rows=[])
     resp = swa_api.learning_decision(_req("POST", "decision", {"id": "AMD-NOPE", "decision": "reject", "reason": "x"}))

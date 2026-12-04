@@ -404,6 +404,28 @@ def _owner_ok(principal: dict | None) -> bool:
     return True
 
 
+def _proposal_from_row(row: dict) -> dict:
+    """A LearningProposals table row -> the proposal shape `learning_github` expects.
+
+    2026-12-04 fix: every Approve since phase 3 went live crashed with KeyError 'id'
+    (AMD-2026-11-27, -2, -3 on 11-30 and 12-04) — the reviewer stores the proposal id
+    only as RowKey, and `evidence` / `falsifier_check` as JSON strings, while
+    `approve_proposal` reads `proposal['id']` and joins `evidence` as a list (a JSON
+    string would be joined character by character into the PR body). The table row
+    itself is not modified; this is a read-side view.
+    """
+    p = {k: v for k, v in dict(row).items() if not str(k).startswith(("odata", "_"))}
+    p["id"] = row.get("RowKey") or row.get("id")
+    for key, empty in (("evidence", []), ("falsifier_check", None)):
+        val = p.get(key)
+        if isinstance(val, str):
+            try:
+                p[key] = json.loads(val) if val else empty
+            except ValueError:
+                p[key] = [val] if key == "evidence" else None
+    return p
+
+
 def _find_proposal(table, proposal_id: str) -> dict | None:
     """Look up a proposal by RowKey alone (a query, not a point read) — the
     caller only has the id, not the PartitionKey (year-month of its cycle)."""
@@ -602,7 +624,7 @@ def learning_decision(req: func.HttpRequest) -> func.HttpResponse:
         return _json({"id": proposal_id, "status": "rejected"})
 
     try:
-        result = learning_github.approve_proposal(row)
+        result = learning_github.approve_proposal(_proposal_from_row(row))
     except Exception as e:  # noqa: BLE001
         log.exception("learning approve failed for %s", proposal_id)
         return _err(f"approve failed: {e}", status=500)
