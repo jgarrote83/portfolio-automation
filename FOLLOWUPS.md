@@ -663,6 +663,15 @@ wiped them.
 
 ## Open
 
+### Learning Loop observation — AMD-2026-11-27-3 (review by )
+No change proposed; establishing baseline for flex sleeve calibration monitoring after kill switch trip
+
+**Data:** track_record.by_layer.flex: hit_rate=0.36, n=11 — below 42.9% fixed-barrier breakeven; kill switch tripped
+
+**Evidence:** track_record.by_layer.flex: n=11, hit_rate=0.36 at 60d headline horizon; track_record.by_layer.core: n=356, hit_rate=0.51 — flex underperforms core by 15pp; FOLLOWUPS #108 (S1 kill switch shipped and tripped per manual_retirement_orb)
+
+**Falsifier:** 
+
 ### 132. Learning Loop never completed a cycle (2026-07-12 → 2026-11-27); fixed, made visible, self-grading built (OPEN until the first live cycle completes and LEARNING_PHASE is raised)
 Branch `fix/20261127-learning-loop-self-improvement`.
 **What was wrong (verified live, App Insights, read-only).** Every monthly `learning_reviewer` run crashed ~1s in:
