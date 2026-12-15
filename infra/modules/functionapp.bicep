@@ -137,6 +137,11 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'LEARNING_MODEL',                            value: 'claude-sonnet-4-6' }
         { name: 'LEARNING_MAX_TOKENS',                       value: '16000' }
         { name: 'LEARNING_BUNDLE_MAX_TOKENS',                value: '150000' }
+        //   GitHub token for the reviewer's bundle READS (commits/master + raw config). Anonymous API
+        //   calls are 60/h per shared Azure egress IP and 429'd the 2026-12-05 and 12-14 cycles.
+        //   Same KV secret as the SWA's GITHUB_LEARNING_PAT, but a LIVE reference here: a rotated
+        //   PAT is picked up without an infra deploy. Unset/expired falls back to anonymous (bundle.py).
+        { name: 'GITHUB_READ_TOKEN',                         value: '@Microsoft.KeyVault(SecretUri=${keyVaultUri}secrets/github-learning-pat/)' }
         //   Analyzer Claude call on large snapshots can exceed the old 10-min
         //   Consumption cap; Flex allows more. Backstops host.json functionTimeout.
         { name: 'AzureFunctionsJobHost__functionTimeout',    value: '00:40:00' }

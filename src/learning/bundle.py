@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import date, timedelta
 
 import requests
@@ -39,6 +40,30 @@ _GITHUB_REPO = "portfolio-automation"
 _GITHUB_API_BASE = f"https://api.github.com/repos/{_GITHUB_OWNER}/{_GITHUB_REPO}"
 _GITHUB_RAW_BASE = f"https://raw.githubusercontent.com/{_GITHUB_OWNER}/{_GITHUB_REPO}/master"
 _GITHUB_TIMEOUT_SECONDS = 15
+# GitHub token for READS (app setting, a Key Vault reference to the same `github-learning-pat` secret the SWA
+# uses). Anonymous GitHub API calls are capped at 60/hour PER SOURCE IP, and func-pfauto's outbound IPs are
+# shared Azure egress, so other tenants exhaust that quota: the 2026-12-05 (timer) and 2026-12-14 (manual, 3
+# attempts) cycles all died at bundle_build with 429 on /commits/master before any model call. Authenticated
+# calls get a per-token 5,000/hour quota. Optional: unset or rejected (401, e.g. expired PAT) falls back to
+# anonymous, so a token problem is never worse than the pre-token behaviour.
+_GITHUB_TOKEN_ENV = "GITHUB_READ_TOKEN"
+
+
+def _github_get(url: str, session: requests.Session | None = None, accept: str | None = None) -> requests.Response:
+    """GET with the read token when configured; on 401 retry once anonymously. Raises on any other HTTP error."""
+    http = session or requests
+    base = {"Accept": accept} if accept else {}
+    token = (os.environ.get(_GITHUB_TOKEN_ENV) or "").strip()
+    if token and not token.startswith("@Microsoft.KeyVault"):  # unresolved KV reference = no usable token
+        resp = http.get(url, headers={**base, "Authorization": f"Bearer {token}"}, timeout=_GITHUB_TIMEOUT_SECONDS)
+        if resp.status_code != 401:
+            resp.raise_for_status()
+            return resp
+        logger.warning("learning bundle: %s rejected (401) — expired or revoked? Retrying anonymously.",
+                       _GITHUB_TOKEN_ENV)
+    resp = http.get(url, headers=base, timeout=_GITHUB_TIMEOUT_SECONDS)
+    resp.raise_for_status()
+    return resp
 
 # Live config the reviewer reasons against — same set as the class 1-2 target-file
 # allowlist (schema.py) plus FOLLOWUPS.md, which is reference-only (never a diff target).
@@ -130,12 +155,7 @@ def fetch_master_sha(session: requests.Session | None = None) -> str:
     """Current master HEAD commit SHA via the GitHub API (public repo, no auth
     needed for reads). Recorded as `diff_base_sha` — proposal diffs must apply
     cleanly against the config fetched at this exact SHA."""
-    resp = (session or requests).get(
-        f"{_GITHUB_API_BASE}/commits/master",
-        headers={"Accept": "application/vnd.github+json"},
-        timeout=_GITHUB_TIMEOUT_SECONDS,
-    )
-    resp.raise_for_status()
+    resp = _github_get(f"{_GITHUB_API_BASE}/commits/master", session, accept="application/vnd.github+json")
     return resp.json()["sha"]
 
 
@@ -144,17 +164,13 @@ def fetch_live_config(session: requests.Session | None = None) -> dict[str, str]
     master HEAD — deliberately NOT the deployed function package (spec §5)."""
     out: dict[str, str] = {}
     for path in LIVE_CONFIG_FILES:
-        resp = (session or requests).get(f"{_GITHUB_RAW_BASE}/{path}", timeout=_GITHUB_TIMEOUT_SECONDS)
-        resp.raise_for_status()
-        out[path] = resp.text
+        out[path] = _github_get(f"{_GITHUB_RAW_BASE}/{path}", session).text
     return out
 
 
 def fetch_followups_open(session: requests.Session | None = None) -> str:
     """FOLLOWUPS.md's open items only, from GitHub raw at master HEAD."""
-    resp = (session or requests).get(f"{_GITHUB_RAW_BASE}/{FOLLOWUPS_PATH}", timeout=_GITHUB_TIMEOUT_SECONDS)
-    resp.raise_for_status()
-    return _split_followups_open(resp.text)
+    return _split_followups_open(_github_get(f"{_GITHUB_RAW_BASE}/{FOLLOWUPS_PATH}", session).text)
 
 
 def fetch_daily_reports(today: date, days: int = _TRAILING_REPORT_DAYS) -> list[tuple[str, str]]:
