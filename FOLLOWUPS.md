@@ -663,6 +663,15 @@ wiped them.
 
 ## Open
 
+### Learning Loop observation — AMD-2026-11-27-2 (review by )
+No change proposed; filing baseline for next cycle comparison of re_risk vs de_risk override win rates
+
+**Data:** override_record: re_risk win_rate=0.37 avg_excess=-2.97pp (n=646) vs de_risk win_rate=0.49 avg_excess=-0.25pp (n=374)
+
+**Evidence:** override_record.by_direction.re_risk: n=646, win_rate=0.37, avg_excess_pp=-2.97; override_record.by_direction.de_risk: n=374, win_rate=0.49, avg_excess_pp=-0.25; override_record.by_premise.conviction: n=437, win_rate=0.38, avg_excess_pp=-2.72 — largest premise bucket, dominated by structurally-forced floor-hold overrides
+
+**Falsifier:** 
+
 ### 132. Learning Loop never completed a cycle (2026-07-12 → 2026-11-27); fixed, made visible, self-grading built (OPEN until the first live cycle completes and LEARNING_PHASE is raised)
 Branch `fix/20261127-learning-loop-self-improvement`.
 **What was wrong (verified live, App Insights, read-only).** Every monthly `learning_reviewer` run crashed ~1s in:
