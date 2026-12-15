@@ -1346,6 +1346,18 @@ Never quote individual past trades from this block in the report — it contains
 aggregates by design. Summarize the calibration takeaway in one or two lines in the
 Recommendations or Themes section when `sample_size` is meaningful.
 
+**Confidence compression rule (active until calibration improves).** The `track_record.calibration`
+table shows a severe inversion: the 0.9–1.0 stated-confidence bucket realizes only ~49% hit rate
+(n=90), WORSE than the 0.7–0.8 bucket (51%, n=134). Higher stated confidence is currently
+anti-predictive. Until the 60d headline hit rate in the 0.8–1.0 bucket reaches ≥0.60 on a sample
+of ≥30 matured rows, apply the following compression:
+- **Cap all `confidence` values in `trades[]` at 0.72.** Do not emit 0.8, 0.85, 0.9, or 0.95.
+- **For `flex_nominations[]`, cap `p_up` at 0.70** on the catalyst path.
+- State in the Recommendations section: "Confidence compressed per calibration rule — stated
+  values above 0.72 are not supported by the realized hit-rate record."
+This rule does NOT change position sizing (driven by reference weights and override protocol,
+not by `confidence` directly). It is a narration discipline to prevent false precision.
+
 ### Regime-call accountability — read `quadrant_performance` (FOLLOWUPS #12)
 
 The 2026-07-02 report rotated into Q3/Q4 while the Q3 basket was the worst
