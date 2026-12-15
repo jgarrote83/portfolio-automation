@@ -663,6 +663,15 @@ wiped them.
 
 ## Open
 
+### Learning Loop observation — AMD-2026-12-15 (review by )
+No change proposed; documenting Q3 suspect persistence for next full-cycle review
+
+**Data:** quadrant_performance.Q3: favored_streak=14, streak_excess_pp=-1.482, lagging_sessions=12 (n=14 favored sessions)
+
+**Evidence:** quadrant_performance.buckets.Q3.favored_streak=14, streak_excess_pp=-1.482, lagging_sessions=12; quadrant_performance.buckets.Q3.trailing_excess_pp_20=-2.077 (14 of 20 sessions favored); quadrant_performance.buckets.Q3.suspect=true, suspect_path=both (legacy streak path AND rolling path both fire); quadrant_performance.buckets.Q4.excess_30d_pp=+5.807, excess_60d_pp=+7.713 — Q4 basket outperforming while Q3 is favored
+
+**Falsifier:** 
+
 ### Learning Loop observation — AMD-2026-11-27-2 (review by )
 No change proposed; filing baseline for next cycle comparison of re_risk vs de_risk override win rates
 
