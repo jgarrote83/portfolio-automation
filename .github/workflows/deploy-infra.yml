@@ -41,20 +41,27 @@ jobs:
             echo "::error::Resource group $AZURE_RG not found. Create it manually — CI is scoped Contributor on the RG, not the subscription." ; exit 1 ;
           }
 
+      # ALERT_EMAIL (repo secret): trading-alert recipient, kept out of this public repo. Unset -> alerts.bicep is skipped.
       - name: What-if
         if: ${{ inputs.what_if }}
+        env:
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
         run: |
           az deployment group what-if \
             --resource-group "$AZURE_RG" \
             --template-file infra/main.bicep \
-            --parameters @infra/parameters.prod.json
+            --parameters @infra/parameters.prod.json \
+            --parameters alertEmail="$ALERT_EMAIL"
 
       - name: Deploy Bicep
         if: ${{ !inputs.what_if }}
+        env:
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
         run: |
           az deployment group create \
             --resource-group "$AZURE_RG" \
             --name "pfauto-${{ github.run_number }}" \
             --template-file infra/main.bicep \
             --parameters @infra/parameters.prod.json \
+            --parameters alertEmail="$ALERT_EMAIL" \
             --output none

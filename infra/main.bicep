@@ -13,6 +13,10 @@ param ownerUserId string = ''
 @description('EasyGrid Controls card allowlist: comma-separated SWA userIds (from /.auth/me AFTER signing in — NOT Entra object ids, see the ownerUserId note). Empty = nobody may use the controls. Set via parameters.prod.json.')
 param easygridAdminIds string = ''
 
+@description('Email for trading alerts (modules/alerts.bicep). Passed by deploy-infra.yml from the GitHub secret ALERT_EMAIL — never put it in parameters.prod.json: this repo is public. Empty = no alert resources are deployed.')
+@secure()
+param alertEmail string = ''
+
 // ── Resource names (match CLAUDE.md naming conventions) ─────────────────────────────
 var storageAccountName = 'stpfauto${environment}'
 var keyVaultName       = 'kv-pfauto-${environment}'
@@ -30,6 +34,17 @@ module monitoring 'modules/monitoring.bicep' = {
     logAnalyticsName: logAnalyticsName
     appInsightsName: appInsightsName
   }
+}
+
+// ── Trading alerts (C5 order set incomplete / holding mismatch → email) ──────────
+module alerts 'modules/alerts.bicep' = if (!empty(alertEmail)) {
+  name: 'alerts'
+  params: {
+    location: location
+    appInsightsName: appInsightsName
+    alertEmail: alertEmail
+  }
+  dependsOn: [ monitoring ]
 }
 
 // ── Storage (Blob containers + Table Storage host) ───────────────────────────

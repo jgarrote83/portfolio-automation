@@ -12,8 +12,10 @@ Every 15 minutes (`c5_tick`, gated by Alpaca's clock and calendar; no hard-coded
   3. after the settled close of the LAST session of a month: decide (c5.decision / c5.signals) and write `c5-state/<yyyymm>.json`
      (recorded in every control state; executed only while `active`);
   4. on the next session, while the market is open, on the tick inside the near-close window (`schedule.in_submit_window`, about 15
-     minutes before that session's own close): submit plain market DAY orders, sells first. (Market-on-close until 2026-10-20: Alpaca's
-     paper account let the first `cls` order expire unfilled.);
+     minutes before that session's own close): submit plain market DAY orders, sells first, and send the buy only once every sell
+     has FILLED, sized from the buying power at that moment (see SELL_FILL_WAIT_S; the 2026-12-01 buy was rejected for buying
+     power because it went out in the same second as the sell). (Market-on-close until 2026-10-20: Alpaca's paper account let the
+     first `cls` order expire unfilled.);
   5. after that session's settled close: verify the account holds the target, update the ledger, record fills and slippage;
   6. after every settled close: append `c5-equity-series/series.json` and write `c5-state/preview.json` (a preview, never a decision).
 
@@ -41,7 +43,9 @@ refreshes the dry run (which shows the control state's effect), the preview, the
 from __future__ import annotations
 
 import logging
+import math
 import os
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
@@ -532,31 +536,125 @@ def _pause_line(states: list[dict], cstate: str, now: datetime) -> str | None:
     return None
 
 
+# SELLS FILL BEFORE BUYS (2026-12-01 incident). Sells and the buy used to go out in the same second; the sell had not filled, so
+# the account's buying power was still the leftover cash ($1,716) and Alpaca rejected the $90,240 SPY buy with 403 40310000
+# "insufficient buying power". The sell filled, the buy never went, and the account sat in cash from 2026-12-01 to the next
+# decision. Now: submit the sells, wait for each to FILL (a market order fills in seconds), then size the buy from the account's
+# buying power at that moment. A sell that does not fill in time, or a buy that cannot be placed in full, is logged as
+# "C5 ORDER SET INCOMPLETE" (an ERROR the c5-order-set-incomplete alert emails on) and nothing is retried.
+SELL_FILL_WAIT_S = 60.0
+SELL_FILL_POLL_S = 2.0
+BUY_SHORTFALL_ALERT = 0.95                            # a buy below 95% of its planned size leaves the account materially in cash
+_sleep, _clock = time.sleep, time.monotonic           # module-level so tests run without real waiting
+
+
+def _place(d: Deps, o: dict, existing: set, open_symbols: set) -> dict:
+    """Submit one planned order through the three idempotency layers. Never raises."""
+    if o["client_order_id"] in existing:
+        return {**o, "status": "already_submitted"}
+    if o["side"] == "buy" and o["symbol"] in open_symbols:                         # layer (b)
+        logger.warning("C5 buy %s skipped: this engine already has an open order on %s", o["client_order_id"], o["symbol"])
+        return {**o, "status": "skipped_open_order"}
+    try:
+        r = d.alpaca.submit_order(o["symbol"], o["qty"], o["side"], order_type=o["type"], time_in_force=o["time_in_force"],
+                                  client_order_id=o["client_order_id"])
+        return {**o, "order_id": r.get("id"), "status": r.get("status")}
+    except Exception as e:  # noqa: BLE001
+        return _resolve_submit_error(d, o, e)                 # layer (c): decided by a lookup at Alpaca, never by the error text
+
+
+def _await_sell_fills(d: Deps, sells: list[dict]) -> str | None:
+    """Wait until every placed sell is FILLED. None when all are; otherwise why not (a failed submit, a terminal non-fill, the
+    timeout, or an unreadable status). Never raises."""
+    ids = []
+    for s in sells:
+        if str(s.get("status") or "").startswith("error"):
+            return f"sell {s['client_order_id']} was not placed ({s['status']})"
+        oid = s.get("order_id")
+        if not oid:                                            # already_submitted via the list: find it by client id
+            try:
+                oid = (d.alpaca.get_order_by_client_id(s["client_order_id"]) or {}).get("id")
+            except Exception as e:  # noqa: BLE001
+                return f"sell {s['client_order_id']} status unreadable ({type(e).__name__})"
+        if not oid:
+            return f"sell {s['client_order_id']} not found at Alpaca"
+        ids.append((s["client_order_id"], oid))
+    deadline = _clock() + SELL_FILL_WAIT_S
+    pending = dict(ids)
+    while True:
+        for cid, oid in list(pending.items()):
+            try:
+                status = str(d.alpaca.get_order(oid).get("status") or "").lower()
+            except Exception as e:  # noqa: BLE001
+                return f"sell {cid} status unreadable ({type(e).__name__})"
+            if status == "filled":
+                pending.pop(cid)
+            elif status in UNFILLED_TERMINAL:
+                return f"sell {cid} ended {status} without filling"
+        if not pending:
+            return None
+        if _clock() >= deadline:
+            return f"sell(s) {sorted(pending)} not filled after {SELL_FILL_WAIT_S:.0f}s"
+        _sleep(SELL_FILL_POLL_S)
+
+
+def _buying_power(d: Deps) -> float | None:
+    try:
+        acct = d.alpaca.get_account()
+        return float(acct.get("buying_power") if acct.get("buying_power") is not None else acct["cash"])
+    except Exception as e:  # noqa: BLE001
+        logger.error("C5 account read before the buy failed: %s", type(e).__name__)
+        return None
+
+
 def _submit(d: Deps, st: dict, positions: dict, raws: dict, today: sch.Session, open_orders: list[dict], health: dict) -> None:
     target = st["decision"]["target"]
     equity = float(d.alpaca.get_account()["equity"])
-    planned = ords.plan(positions, target, equity, _price(raws, target), ords.session_tag(today.day))
+    price = _price(raws, target)
+    planned = ords.plan(positions, target, equity, price, ords.session_tag(today.day))
     existing = {o.get("client_order_id") for o in d.alpaca.list_orders(status="all")}
     open_symbols = {str(o.get("symbol") or "").upper() for o in open_orders}
-    placed = []
-    for o in planned:                                         # sells first (plan lists them first)
-        if o["client_order_id"] in existing:
-            placed.append({**o, "status": "already_submitted"})
-            continue
-        if o["side"] == "buy" and o["symbol"] in open_symbols:                     # layer (b)
-            placed.append({**o, "status": "skipped_open_order"})
-            logger.warning("C5 buy %s skipped: this engine already has an open order on %s", o["client_order_id"], o["symbol"])
-            continue
-        try:
-            r = d.alpaca.submit_order(o["symbol"], o["qty"], o["side"], order_type=o["type"], time_in_force=o["time_in_force"],
-                                      client_order_id=o["client_order_id"])
-            placed.append({**o, "order_id": r.get("id"), "status": r.get("status")})
-        except Exception as e:  # noqa: BLE001
-            placed.append(_resolve_submit_error(d, o, e))           # layer (c): decided by a lookup at Alpaca, never by the error text
+    sells = [o for o in planned if o["side"] == "sell"]
+    buys = [o for o in planned if o["side"] == "buy"]
+    placed = [_place(d, o, existing, open_symbols) for o in sells]
+    problems = []
+    if buys:
+        why = _await_sell_fills(d, placed) if placed else None
+        bp = None if why else _buying_power(d)
+        if why is None and bp is None:
+            why = "account unreadable before the buy"
+        for o in buys:
+            if why:
+                placed.append({**o, "status": "not_sent", "note": why})
+                problems.append(f"buy {o['symbol']} x{o['qty']} not sent: {why}")
+                continue
+            if o["client_order_id"] in existing:
+                placed.append(_place(d, o, existing, open_symbols))
+                continue
+            cap = math.floor(bp * (1.0 - ords.CASH_BUFFER_PCT / 100.0) / price)
+            qty = min(o["qty"], cap)
+            if qty <= 0:
+                placed.append({**o, "status": "not_sent", "note": f"buying power {bp:.2f} buys no whole share"})
+                problems.append(f"buy {o['symbol']} not sent: buying power {bp:.2f} after the sells")
+                continue
+            p = _place(d, {**o, "qty": qty, "planned_qty": o["qty"]}, existing, open_symbols)
+            placed.append(p)
+            if str(p.get("status") or "").startswith("error"):
+                problems.append(f"buy {o['symbol']} x{qty} failed: {p.get('note')}")
+            elif qty < o["qty"] * BUY_SHORTFALL_ALERT:
+                problems.append(f"buy {o['symbol']} cut to {qty} of {o['qty']} planned (buying power {bp:.2f})")
+            elif qty < o["qty"]:
+                logger.warning("C5 buy %s resized %s -> %s to fit buying power %.2f", o["client_order_id"], o["qty"], qty, bp)
+    for prob in problems:
+        logger.error("C5 ORDER SET INCOMPLETE for %s -> %s: %s. Nothing is retried; use Re-align at next close in the portal.",
+                     st["month"], target, prob)
     st.update({"status": "submitted", "submitted_on": today.day.isoformat(), "equity_at_submit": equity, "orders": placed,
                "late": today.day > date.fromisoformat(st["execution_date"])})
+    if problems:
+        st["incomplete"] = problems
     _write_state(d, st)
-    health["actions"].append(f"submitted {len(placed)} market orders for {st['month']} -> {target}")
+    health["actions"].append(f"submitted {len(placed)} market orders for {st['month']} -> {target}"
+                             + (f" (INCOMPLETE: {'; '.join(problems)})" if problems else ""))
 
 
 def _fill_records(d: Deps, st: dict, raws: dict, day: date) -> list[dict]:

@@ -157,6 +157,10 @@ class FakeAlpaca:
         self.lookups = []
         self.submit_error = None                   # an exception every submit raises WITHOUT placing the order (a genuine failure)
         self.cancel_takes_effect = True             # False: Alpaca accepts the cancel, but the order stays live (the race)
+        self.sells_fill = True                      # a polled market SELL fills (real ones do within seconds); False: it never does
+        self.buying_power = None                    # None: equity (proceeds available once the sell fills); a number: that value
+        self.buy_needs_buying_power = False         # True: a buy costing more than buying power is rejected (403 40310000)
+        self.polls = 0
 
     def get_clock(self):
         if "clock" in self.fail:
@@ -178,7 +182,8 @@ class FakeAlpaca:
         return {s: [{"t": stamp(d), "c": base.get(s, 10.0) + i * 0.1} for i, d in enumerate(x.day for x in SS) if d <= cut] for s in syms}
 
     def get_account(self):
-        return {"equity": str(self.equity), "cash": "1000.0"}
+        bp = self.equity if self.buying_power is None else self.buying_power
+        return {"equity": str(self.equity), "cash": "1000.0", "buying_power": str(bp)}
 
     def list_positions(self):
         return [{"symbol": s, "qty": str(q)} for s, q in self.positions.items()]
@@ -193,7 +198,11 @@ class FakeAlpaca:
                 o["status"] = "canceled"
 
     def get_order(self, order_id):
-        return dict(next(o for o in self.orders if o["id"] == order_id))
+        o = next(o for o in self.orders if o["id"] == order_id)
+        if o.get("side") == "sell" and o["status"] == "accepted" and self.sells_fill:
+            self.polls += 1
+            o["status"] = "filled"
+        return dict(o)
 
     def get_order_by_client_id(self, client_order_id):
         self.lookups.append(client_order_id)
@@ -208,8 +217,15 @@ class FakeAlpaca:
             raise self.submit_error
         if client_order_id in self.known_ids or any(o["client_order_id"] == client_order_id for o in self.orders):
             raise duplicate_id_error()                                  # what Alpaca does with a reused client_order_id
+        if side == "buy" and self.buy_needs_buying_power:
+            bp = self.equity if self.buying_power is None else self.buying_power
+            if qty * 80.0 > bp:                                         # rough cost check (fake SSO trades ~90 by 2026-08)
+                r = requests.Response()
+                r.status_code = 403
+                r._content = b'{"code":40310000,"message":"insufficient buying power"}'
+                raise requests.HTTPError("403 Client Error", response=r)
         self.submitted.append((side, symbol, qty, client_order_id))
-        o = {"id": f"id-{len(self.orders)}", "client_order_id": client_order_id, "status": "accepted", "symbol": symbol}
+        o = {"id": f"id-{len(self.orders)}", "client_order_id": client_order_id, "status": "accepted", "symbol": symbol, "side": side}
         self.orders.append(o)
         return o
 
@@ -276,6 +292,72 @@ def test_month_end_decision_then_next_session_execution_sells_first():
     assert st["decision"]["target"] == "SSO"                           # rising SPY, flat credit (<= its average) -> both healthy
     assert [(x[0], x[1]) for x in a.submitted] == [("sell", "SPY"), ("buy", "SSO")]       # sells first
     assert [x[3] for x in a.submitted] == ["C5-20260803-sell-SPY", "C5-20260803-buy-SSO"]       # keyed on the execution session
+
+
+# --- sells fill before the buy (2026-12-01: SSO sold, SPY buy rejected for buying power, account left in cash) ----------------
+
+def _switch_day(a, monkeypatch, clock_step=0.0):
+    """A held SPY book, the 2026-07-31 decision (SSO) recorded, now at 2026-08-03's submit tick. No real sleeping."""
+    t = {"now": 0.0}
+    def clock():
+        t["now"] += clock_step
+        return t["now"]
+    monkeypatch.setattr(H, "_sleep", lambda s: None)
+    monkeypatch.setattr(H, "_clock", clock)
+    store = {("c5-ledger", "ledger.json"): {"holdings": {"SPY": 900.0}},
+             ("c5-state", "202606.json"): {"month": "202606", "status": "executed", "decision": {"target": "SPY"}}}
+    deps, store = make(a, at(date(2026, 7, 31), 13, 25), store=store)
+    H.tick(deps)
+    deps.now = lambda: at(date(2026, 8, 3), 15, 45)
+    return deps, store
+
+
+def test_buy_is_sent_only_after_the_sell_has_filled(monkeypatch, caplog):
+    a = FakeAlpaca(positions={"SPY": 900.0})
+    a.buy_needs_buying_power = True
+    deps, store = _switch_day(a, monkeypatch)
+    seen = []
+    real_submit = a.submit_order
+    def submit(symbol, qty, side, **kw):
+        seen.append((side, [o["status"] for o in a.orders]))
+        return real_submit(symbol, qty, side, **kw)
+    a.submit_order = submit
+    H.tick(deps)
+    st = store[("c5-state", "202607.json")]
+    assert [(x[0], x[1]) for x in a.submitted] == [("sell", "SPY"), ("buy", "SSO")]
+    assert seen[1] == ("buy", ["filled"])                              # the sell had FILLED when the buy went out
+    assert st["status"] == "submitted" and "incomplete" not in st
+    assert "ORDER SET INCOMPLETE" not in caplog.text
+
+
+def test_sell_that_never_fills_sends_no_buy_and_logs_incomplete(monkeypatch, caplog):
+    a = FakeAlpaca(positions={"SPY": 900.0})
+    a.sells_fill = False
+    deps, store = _switch_day(a, monkeypatch, clock_step=10.0)          # each clock read advances 10s: the 60s wait expires
+    H.tick(deps)
+    st = store[("c5-state", "202607.json")]
+    assert [(x[0], x[1]) for x in a.submitted] == [("sell", "SPY")]
+    assert st["orders"][-1]["status"] == "not_sent" and "not filled" in st["orders"][-1]["note"]
+    assert st["incomplete"] and "C5 ORDER SET INCOMPLETE" in caplog.text
+
+
+def test_buy_is_sized_to_buying_power_and_a_big_shortfall_is_an_error(monkeypatch, caplog):
+    a = FakeAlpaca(positions={"SPY": 900.0})
+    a.buying_power = 1716.44                                           # the 2026-12-01 value: proceeds not available
+    deps, store = _switch_day(a, monkeypatch)
+    H.tick(deps)
+    st = store[("c5-state", "202607.json")]
+    buy = st["orders"][-1]
+    assert buy["side"] == "buy" and buy["qty"] < buy["planned_qty"]
+    assert buy["qty"] * 50 <= 1716.44                                  # never more than the buying power covers (SSO ~50+ in the fake)
+    assert st["incomplete"] and "C5 ORDER SET INCOMPLETE" in caplog.text
+
+
+def test_buy_only_switch_from_cash_needs_no_wait(monkeypatch):
+    a = FakeAlpaca(positions={})
+    deps, store = _switch_day(a, monkeypatch)
+    H.tick(deps)
+    assert [x[0] for x in a.submitted] == ["buy"] and a.polls == 0
 
 
 @pytest.mark.parametrize("fail", ["clock", "calendar", "bars", "fred"])
@@ -350,7 +432,7 @@ def test_c5_never_touches_core_and_core_never_imports_c5():
         assert forbidden not in c5_src, forbidden
     mods = set(re.findall(r"^\s*(?:from|import) ([a-z_][\w.]*)", c5_src, re.M))
     mods = {m for m in mods if not m.startswith("c5")}
-    assert mods <= {"__future__", "logging", "os", "dataclasses", "datetime", "typing", "math", "bisect", "collections.abc", "zoneinfo", "requests",
+    assert mods <= {"__future__", "logging", "os", "dataclasses", "datetime", "typing", "math", "time", "bisect", "collections.abc", "zoneinfo", "requests",
                     "azure.identity", "azure.keyvault.secrets", "shared", "shared.clients.alpaca"}, mods
     core = [p for p in (ROOT / "src").rglob("*.py") if "c5" not in p.parts and p.name != "function_app.py"]
     for p in core:
