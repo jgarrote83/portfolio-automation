@@ -46,8 +46,8 @@ kill switch and client-id prefixes.
 The backtest uses point-in-time membership from Wikipedia's monthly revision snapshots (§9 V3). Known limits, to be handled in the
 build: (1) Wikipedia is volunteer-maintained, not S&P's official record; an occasional wrong date only skews the backtest slightly and
 cannot affect live trading, which uses the SPY holdings file. (2) Renamed tickers (e.g. FB → META) need a mapping table so membership
-matches Alpaca's bar history. (3) Whether Alpaca still serves bars for names delisted after acquisitions or bankruptcies is **not yet
-verified** (§9 V7); missing delisted names would bring survivorship bias back in.
+matches Alpaca's bar history. (3) Alpaca serves bars for all 102 names removed 2021–2025, including acquired ones up to their last
+trading day (§9 V7, verified 2026-12-17), so removed names stay in the backtest.
 
 ---
 
@@ -126,6 +126,10 @@ not from the last session → skipped and logged):
 | B4 | No earnings inside the hold | Stocks: next earnings date not within the next 7 sessions |
 | B5 | LLM veto (stocks only) | §5.4 |
 | B6 | Still valid at execution | Next session's near-close: close-so-far still > SMA200 |
+
+**Ranking (open, §10 item 6).** When more candidates pass B1–B6 than L2 allows (≤ 3 new per day), a fixed rule picks which ones are
+bought. The 2026-12-17 full scan produced **28 raw signals out of 500** on one broad sell-off day (§9 V1), so this is the normal case on
+weak days, not an edge case. The rule must be fixed before the first backtest run and never tuned on its results.
 
 ### 5.4 The LLM "why is it dipping?" check (shared with A5 and both holding re-checks)
 
@@ -249,11 +253,11 @@ kill-switch state, per-rule hit rates, regime breakdown.
 
 | # | What | How | Status |
 |---|---|---|---|
-| V1 | Alpaca returns ≥ 300 days of SIP daily bars for ~500 symbols in a few paged requests within the tick's time budget | `scripts/probe_flexv2_data.py`, 2026-12-17 | **Partly done.** 14 ETFs: all returned, 0.8 s, last session 2026-12-17, 209 sessions for a 300-calendar-day request (request ≥ 14 months, §2). The 500-stock batch was not run because no member list was available at the time (V3); re-run with the SPY holdings list |
+| V1 | Alpaca returns ≥ 300 days of SIP daily bars for ~500 symbols in a few paged requests within the tick's time budget | `scripts/probe_flexv2_data.py` (14 ETFs) and a one-off scratch script (503 stocks), 2026-12-17 | **Done.** 14 ETFs: 0.8 s. **503 S&P 500 tickers** from the SPY holdings file: all returned, **11.4 s, 16 HTTP calls** (100 symbols per call, paged), last session 2026-12-17, median 298 sessions for a 430-calendar-day request. 3 recent listings had < 200 sessions (FDXF 140, HONA 130, VYLR 55) and are skipped by the scan. Raw B scan that day, before B3–B6 and L1: 247 not_eligible, 225 watching, **28 signal**; 252 above SMA200 |
 | V2 | FMP earnings calendar fields (date, EPS/revenue estimate + actual, **time**), Finnhub `calendar/earnings` `hour` field | `scripts/probe_flexv2_data.py`, 2026-12-17 | **Done, with a finding.** FMP: 475 rows, fields `date, epsActual, epsEstimated, revenueActual, revenueEstimated, symbol, lastUpdated`; **no time field**; 174 rows had an EPS estimate, 112 had both revenue figures. Finnhub: 161 rows, `hour` = bmo 27, amc 30, blank 104. Design changed so timing is inferred (§4.1) |
 | V3 | Point-in-time S&P 500 membership available | Probe + one-off scratch checks, 2026-12-17 (reports in `C:\Script-Info\FlexV2-DataChecks\`) | **Done, via free sources.** Paid feeds blocked on current plans: FMP `sp500-constituent` and `historical-sp500-constituent` (402), FMP `etf/holdings` for SPY and IVV (402), Finnhub `index/constituents` and `index/historical-constituents` (403). iShares IVV CSV returns an HTML page to scripts (unusable). **Working:** State Street SPY daily holdings xlsx (503 tickers as of 2026-12-16, with sector and weight); Wikipedia current list (503, with sector and date added); Wikipedia page revisions via the MediaWiki API give the list as of any date (505 at 2020-12-31, 503 at 2023-06-19, 501 at 2025-12-23, 503 at 2026-06-26). The current Wikipedia page no longer carries the changes table; old revisions do (400 changes back to 1976 in the 2026-06 revision) |
 | V4 | VIX daily close source (FRED `VIXCLS`, the collector's FredApiKey) | `scripts/probe_flexv2_data.py`, 2026-12-17 | **Done.** Works; latest 23.77 for 2026-12-16 (FRED lags one day, acceptable for an after-close decision) |
-| V7 | Alpaca still serves SIP bars for S&P 500 names delisted 2021–2025 (acquired or bankrupt), so the backtest keeps them | Read-only bar requests for a sample of removed names from the Wikipedia snapshots | Not done. If coverage is poor, results carry an explicit survivorship-bias caveat |
+| V7 | Alpaca still serves SIP bars for S&P 500 names delisted 2021–2025 (acquired or bankrupt), so the backtest keeps them | Year-end Wikipedia snapshots 2020-12-31 → 2025-12-23 (505, 505, 503, 503, 503, 501 members); every name in an earlier snapshot but not the last; bars 2021-01-01 → 2025-12-31, 2026-12-17 | **Done: full coverage.** 102 removed names, **102 with bars**, 0 without. 49 stop before 2025-12 (acquisitions trade to their last day, e.g. TIF 2021-01-06, XLNX 2022-02-11, TWTR 2022-10-27); 53 still trade (dropped from the index, not delisted). Some "removed" names are **renames** (ANTM → ELV, BLL → BALL, COG → CTRA, WLTW → WTW, HFC → DINO, NLOK → GEN, FBHS → FBIN, VIAC → PARA): Alpaca keeps the old ticker's bars under the old ticker, so the backtest needs an old→new ticker map to join them (§3). Year-end snapshots miss names added and removed within one year; the backtest uses monthly snapshots. Wikipedia's API rate-limits (HTTP 429): fetch with a descriptive User-Agent, ≥ 2 s spacing and Retry-After backoff |
 | V5 | Resting v2 stops survive alongside the Core book | Code read, 2026-12-17 | **Done, with two findings.** (1) 8 of the 14 planned ETFs are Core pool members and are blocked (§3). (2) Separation is **one-directional**: `flex_separation_set` stops flex from touching Core names, and Core buys are limited to `CORE_ROSTER` (`shared/trade_validation.py` V1), but Core's executor `_cancel_conflicting_orders` (`executor/handler.py:306`) cancels **every** open order on any symbol it trades, including sells. **Requirement:** v2 holdings must be excluded from the Core book in the collector exactly as v1 flex holdings are, so Core never proposes a sell of a v2 name and never cancels a v2 disaster stop. Test it explicitly in the build |
 | V6 | Local `scripts/backtest/` (untracked) can be reused or must be rebuilt | Read, 2026-12-17 | **Done: must be built.** The folder holds only `.price_cache/*.csv` (date + close, 1993 → 2026-10-02, ~40 Core-era symbols) and no code. Close-only data cannot compute ATR, gaps, range position or volume; the backtest needs full OHLCV SIP bars |
 
@@ -270,6 +274,9 @@ L1 regime rule would have blocked B and halved A that day; no ETF had a pullback
 3. L1 for A: half size in a weak market (proposed) or no entries.
 4. Go/no-go thresholds in §7.2.
 5. Whether DayTrade Lab code/settings are removed now (ORB Phase 0 Part B, minus the Flex v1 removal) or left dormant.
+6. **B ranking rule** when candidates exceed L2 (§5.3). Options: most oversold first (lowest RSI(2)), strongest trend first (highest
+   % above SMA200), or deepest dip in ATR units. Must be fixed before the first backtest run.
+7. A ranking rule for the same case: biggest EPS surprise first, or biggest gap in ATR units.
 
 ## 11. Portal: Flex tab (rebuilt)
 
