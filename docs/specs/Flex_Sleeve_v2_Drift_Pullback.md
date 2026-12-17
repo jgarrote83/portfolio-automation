@@ -32,19 +32,22 @@ kill switch and client-id prefixes.
 | Ledgers | `flexv2-ledger/a.json`, `flexv2-ledger/b.json`, closed trades `flexv2-ledger/closed-trades.json` | New blobs in `stpfautoprod`, RG `rg-portfolio-automation-prod` |
 | Cadence | One **decision tick** after the settled close (close + 20 min, `c5.schedule.SETTLE_AFTER_CLOSE`), one **execution tick** in the next session's near-close window (`c5.schedule.in_submit_window`, close −20 to −2 min) | Reuse `c5/schedule.py`; the same "exactly one 15-min tick in the window" property is tested there |
 | Orders | Plain market DAY orders, sells first, **buys only after sells fill** | Reuse the C5 fix of 2026-12-16 (`c5/handler.py` `_await_sell_fills`); the 2026-12-01 buying-power rejection must not recur |
-| Data | Alpaca daily bars, `feed="sip"`, `adjustment="all"` for signals, `"raw"` for order sizing | Same as C5. **Verified in production** for SPY/SSO/BIL; not yet for a 500-symbol batch (§9 V1) |
+| Data | Alpaca daily bars, `feed="sip"`, `adjustment="all"` for signals, `"raw"` for order sizing | Same as C5. **Verified** for SPY/SSO/BIL (production) and the 14 ETFs (§9 V1, 2026-12-17); a 500-symbol batch is not yet timed. Request ≥ 14 calendar months per call: 300 calendar days returned only 209 sessions, barely enough for SMA200 |
 
 ## 3. Universe (shared by A and B)
 
 | Set | Members | Refresh |
 |---|---|---|
 | ETFs | ~~XLF, XLE, XLV, XLP, XLI, XLB, SPY, QQQ~~ are **Core pool members** (blocked by `flex_separation_set`, verified 2026-12-17, §9 V5). Allowed: **XLK, XLY, XLU, XLRE, XLC, IWM**. Replacements for the blocked eight to be chosen (non-pool equivalents, e.g. equal-weight or other-issuer sector funds), each checked against the separation set | Static |
-| Stocks | Large caps: S&P 500 members, or (if point-in-time membership is unavailable) the top 300 US common stocks by 20-day median dollar volume, rebuilt monthly from bars | Monthly |
+| Stocks | Large caps: S&P 500 members. **Live:** State Street's daily SPY holdings file (free, no key; ticker + sector + weight), with the current Wikipedia list as fallback. **Backtest:** month-end snapshots of the Wikipedia list from its page history (MediaWiki API, `oldid` revisions), which gives point-in-time membership. Sources verified 2026-12-17 (§9 V3) | Live: daily. Backtest: monthly |
 | Filters (stocks) | Price ≥ $10; 20-day median dollar volume ≥ $50M; not a Core holding; not held by the other v2 strategy | Daily |
 
 **Survivorship bias:** a backtest on *today's* S&P 500 list overstates results (it omits names that collapsed and left the index).
-The backtest must use point-in-time membership (FMP historical constituents, availability unverified, §9 V3) or the liquidity-ranked
-monthly rebuild. The choice is fixed before the first run.
+The backtest uses point-in-time membership from Wikipedia's monthly revision snapshots (§9 V3). Known limits, to be handled in the
+build: (1) Wikipedia is volunteer-maintained, not S&P's official record; an occasional wrong date only skews the backtest slightly and
+cannot affect live trading, which uses the SPY holdings file. (2) Renamed tickers (e.g. FB → META) need a mapping table so membership
+matches Alpaca's bar history. (3) Whether Alpaca still serves bars for names delisted after acquisitions or bankruptcies is **not yet
+verified** (§9 V7); missing delisted names would bring survivorship bias back in.
 
 ---
 
@@ -60,7 +63,10 @@ pre/after-hours liquidity is thin, and the 15-min tick plus a free feed cannot c
 near-close window, after the market has given its verdict.
 
 Data: FMP earnings calendar (already called daily by the collector, `fmp.get_earnings_calendar`) for date, EPS/revenue estimate and
-actual; Finnhub earnings calendar for BMO/AMC hour (client method not written yet). **Field availability unverified** (§9 V2).
+actual. **FMP has no release-time field**, and Finnhub's `hour` (bmo/amc) was blank for 104 of 161 rows (§9 V2, 2026-12-17). So the
+engine **does not depend on the release time**: the event session is the first regular session that opens after FMP shows an actual for
+the report and has the A2 gap against the prior close. When Finnhub supplies the hour it is shown in the portal and used as a cross-check
+(a disagreement is logged and the trade is skipped). Finnhub calendar client method still to be written.
 
 ### 4.2 Entry: all four must hold on the event session
 
@@ -243,18 +249,24 @@ kill-switch state, per-rule hit rates, regime breakdown.
 
 | # | What | How | Status |
 |---|---|---|---|
-| V1 | Alpaca returns ≥ 300 days of SIP daily bars for ~500 symbols in a few paged requests within the tick's time budget | Read-only script with the core paper key | Not done (needs admin elevation to read the key from `kv-pfauto-prod`) |
-| V2 | FMP earnings calendar fields (date, EPS/revenue estimate + actual, **time**), Finnhub `calendar/earnings` `hour` field | Read-only calls with the collector's keys | Not done |
-| V3 | Point-in-time S&P 500 membership available (FMP historical constituents) | One read-only call | Not done |
-| V4 | VIX daily close source (FRED `VIXCLS`, the collector's FredApiKey) | One read-only call | Not done |
+| V1 | Alpaca returns ≥ 300 days of SIP daily bars for ~500 symbols in a few paged requests within the tick's time budget | `scripts/probe_flexv2_data.py`, 2026-12-17 | **Partly done.** 14 ETFs: all returned, 0.8 s, last session 2026-12-17, 209 sessions for a 300-calendar-day request (request ≥ 14 months, §2). The 500-stock batch was not run because no member list was available at the time (V3); re-run with the SPY holdings list |
+| V2 | FMP earnings calendar fields (date, EPS/revenue estimate + actual, **time**), Finnhub `calendar/earnings` `hour` field | `scripts/probe_flexv2_data.py`, 2026-12-17 | **Done, with a finding.** FMP: 475 rows, fields `date, epsActual, epsEstimated, revenueActual, revenueEstimated, symbol, lastUpdated`; **no time field**; 174 rows had an EPS estimate, 112 had both revenue figures. Finnhub: 161 rows, `hour` = bmo 27, amc 30, blank 104. Design changed so timing is inferred (§4.1) |
+| V3 | Point-in-time S&P 500 membership available | Probe + one-off scratch checks, 2026-12-17 (reports in `C:\Script-Info\FlexV2-DataChecks\`) | **Done, via free sources.** Paid feeds blocked on current plans: FMP `sp500-constituent` and `historical-sp500-constituent` (402), FMP `etf/holdings` for SPY and IVV (402), Finnhub `index/constituents` and `index/historical-constituents` (403). iShares IVV CSV returns an HTML page to scripts (unusable). **Working:** State Street SPY daily holdings xlsx (503 tickers as of 2026-12-16, with sector and weight); Wikipedia current list (503, with sector and date added); Wikipedia page revisions via the MediaWiki API give the list as of any date (505 at 2020-12-31, 503 at 2023-06-19, 501 at 2025-12-23, 503 at 2026-06-26). The current Wikipedia page no longer carries the changes table; old revisions do (400 changes back to 1976 in the 2026-06 revision) |
+| V4 | VIX daily close source (FRED `VIXCLS`, the collector's FredApiKey) | `scripts/probe_flexv2_data.py`, 2026-12-17 | **Done.** Works; latest 23.77 for 2026-12-16 (FRED lags one day, acceptable for an after-close decision) |
+| V7 | Alpaca still serves SIP bars for S&P 500 names delisted 2021–2025 (acquired or bankrupt), so the backtest keeps them | Read-only bar requests for a sample of removed names from the Wikipedia snapshots | Not done. If coverage is poor, results carry an explicit survivorship-bias caveat |
 | V5 | Resting v2 stops survive alongside the Core book | Code read, 2026-12-17 | **Done, with two findings.** (1) 8 of the 14 planned ETFs are Core pool members and are blocked (§3). (2) Separation is **one-directional**: `flex_separation_set` stops flex from touching Core names, and Core buys are limited to `CORE_ROSTER` (`shared/trade_validation.py` V1), but Core's executor `_cancel_conflicting_orders` (`executor/handler.py:306`) cancels **every** open order on any symbol it trades, including sells. **Requirement:** v2 holdings must be excluded from the Core book in the collector exactly as v1 flex holdings are, so Core never proposes a sell of a v2 name and never cancels a v2 disaster stop. Test it explicitly in the build |
 | V6 | Local `scripts/backtest/` (untracked) can be reused or must be rebuilt | Read, 2026-12-17 | **Done: must be built.** The folder holds only `.price_cache/*.csv` (date + close, 1993 → 2026-10-02, ~40 Core-era symbols) and no code. Close-only data cannot compute ATR, gaps, range position or volume; the backtest needs full OHLCV SIP bars |
-| V1–V4 | — | `scripts/probe_flexv2_data.py` (read-only; reads keys from `kv-pfauto-prod` with the signed-in az identity, never prints them; output to `C:\Script-Info\FlexV2-DataChecks\`) | Script written; run pending (needs an identity with Key Vault Secrets User on `kv-pfauto-prod`). Note: `AlpacaClient.get_bars` pages at most 20 × 10,000 bars per call, so the probe batches 100 symbols per call |
+
+Probe notes: `scripts/probe_flexv2_data.py` is read-only, reads keys from `kv-pfauto-prod` with the signed-in az identity and never
+prints them; output goes to `C:\Script-Info\FlexV2-DataChecks\`. `AlpacaClient.get_bars` pages at most 20 × 10,000 bars per call, so
+the probe batches 100 symbols per call. Market state on the 2026-12-17 run, for context only: SPY 1.98% **below** its SMA200, so the
+L1 regime rule would have blocked B and halved A that day; no ETF had a pullback signal.
 
 ## 10. Open decisions (Jorge)
 
 1. Sleeve size: 10% total (5% + 5%) as proposed, or other.
-2. Stock universe: S&P 500 point-in-time (if V3 passes) or top-300 by liquidity.
+2. ~~Stock universe~~ **Decided 2026-12-17:** S&P 500, live list from the State Street SPY holdings file, backtest membership from
+   Wikipedia revision snapshots; no FMP upgrade (§3, §9 V3).
 3. L1 for A: half size in a weak market (proposed) or no entries.
 4. Go/no-go thresholds in §7.2.
 5. Whether DayTrade Lab code/settings are removed now (ORB Phase 0 Part B, minus the Flex v1 removal) or left dormant.
