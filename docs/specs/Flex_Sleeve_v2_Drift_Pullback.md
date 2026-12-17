@@ -38,7 +38,7 @@ kill switch and client-id prefixes.
 
 | Set | Members | Refresh |
 |---|---|---|
-| ETFs | XLK, XLF, XLE, XLV, XLY, XLP, XLI, XLB, XLU, XLRE, XLC, SPY, QQQ, IWM | Static |
+| ETFs | ~~XLF, XLE, XLV, XLP, XLI, XLB, SPY, QQQ~~ are **Core pool members** (blocked by `flex_separation_set`, verified 2026-12-17, §9 V5). Allowed: **XLK, XLY, XLU, XLRE, XLC, IWM**. Replacements for the blocked eight to be chosen (non-pool equivalents, e.g. equal-weight or other-issuer sector funds), each checked against the separation set | Static |
 | Stocks | Large caps: S&P 500 members, or (if point-in-time membership is unavailable) the top 300 US common stocks by 20-day median dollar volume, rebuilt monthly from bars | Monthly |
 | Filters (stocks) | Price ≥ $10; 20-day median dollar volume ≥ $50M; not a Core holding; not held by the other v2 strategy | Daily |
 
@@ -247,8 +247,9 @@ kill-switch state, per-rule hit rates, regime breakdown.
 | V2 | FMP earnings calendar fields (date, EPS/revenue estimate + actual, **time**), Finnhub `calendar/earnings` `hour` field | Read-only calls with the collector's keys | Not done |
 | V3 | Point-in-time S&P 500 membership available (FMP historical constituents) | One read-only call | Not done |
 | V4 | VIX daily close source (FRED `VIXCLS`, the collector's FredApiKey) | One read-only call | Not done |
-| V5 | Alpaca paper account accepts resting stop orders alongside the Core book without tripping Core's executor (`_cancel_conflicting_orders` cancels open orders on a symbol before submitting) | Code read + separation-set test | Not done: separation should prevent overlap, but verify |
-| V6 | Local `scripts/backtest/` (untracked) can be reused or must be rebuilt | Read it | Not done |
+| V5 | Resting v2 stops survive alongside the Core book | Code read, 2026-12-17 | **Done, with two findings.** (1) 8 of the 14 planned ETFs are Core pool members and are blocked (§3). (2) Separation is **one-directional**: `flex_separation_set` stops flex from touching Core names, and Core buys are limited to `CORE_ROSTER` (`shared/trade_validation.py` V1), but Core's executor `_cancel_conflicting_orders` (`executor/handler.py:306`) cancels **every** open order on any symbol it trades, including sells. **Requirement:** v2 holdings must be excluded from the Core book in the collector exactly as v1 flex holdings are, so Core never proposes a sell of a v2 name and never cancels a v2 disaster stop. Test it explicitly in the build |
+| V6 | Local `scripts/backtest/` (untracked) can be reused or must be rebuilt | Read, 2026-12-17 | **Done: must be built.** The folder holds only `.price_cache/*.csv` (date + close, 1993 → 2026-10-02, ~40 Core-era symbols) and no code. Close-only data cannot compute ATR, gaps, range position or volume; the backtest needs full OHLCV SIP bars |
+| V1–V4 | — | `scripts/probe_flexv2_data.py` (read-only; reads keys from `kv-pfauto-prod` with the signed-in az identity, never prints them; output to `C:\Script-Info\FlexV2-DataChecks\`) | Script written; run pending (needs an identity with Key Vault Secrets User on `kv-pfauto-prod`). Note: `AlpacaClient.get_bars` pages at most 20 × 10,000 bars per call, so the probe batches 100 symbols per call |
 
 ## 10. Open decisions (Jorge)
 
