@@ -48,13 +48,18 @@ the only fully clean test.
 | Window | Dates | Role | Universe | Data |
 |---|---|---|---|---|
 | **D (development/selection)** | 1999-01-04 → 2015-12-31 | Choose between T and T1 (§4); G1–G4 | ETF list E-D (§3) | `yfinance` daily adjusted OHLC (dividends and splits folded in) |
-| **F (final, run once)** | 2016-01-04 → last settled session before the run | One run of the selected version, and of T2; G1, G2, G4 | E-F ETFs + S&P 500 point-in-time | Alpaca SIP daily bars, `adjustment="all"` (verified 2026-12-17/18) |
+| **F (final, run once)** | 2016-01-04 → last settled session before the run; **first possible entry 2017-01-12** (Alpaca history starts 2016-01-04 and the 260-session warm-up is not back-filled from another source; decided 2026-12-19). G1/G2/CPI/SPY are measured from 2017-01-12 | One run of the selected version, and of T2; G1, G2, G4 | E-F ETFs + S&P 500 point-in-time | Alpaca SIP daily bars, `adjustment="all"` (verified 2026-12-17/18) |
 
 Rules for the windows:
 - Window F is **never read** until window D's selection is recorded in the run header. The code refuses F dates in D mode (no override).
 - Window F was partly seen for a different strategy (Flex v2 B used 2021–2026); it has not been used for trend-following. Disclosed.
-- Lookbacks need ≥ 260 prior sessions: data is fetched from 1997-06-01 (D) and 2015-01-01 (F). An instrument enters the universe only
+- Lookbacks need ≥ 260 prior sessions: data is fetched from 1997-06-01 (D) and 2016-01-04 (F, the start of Alpaca history). An instrument enters the universe only
   once it has 260 sessions of its own history; never back-filled.
+- **Spin-off rule for window F stocks ( decided 2026-12-19, before any result):** Alpaca `adjustment="all"` does not adjust
+  for spin-offs (XLF on 2016-09-19 shows an 18% one-day "crash"). Before the run, every stock day where Alpaca's daily move exceeds
+  10% (either direction) **and** differs from Yahoo's adjusted daily move for the same symbol by more than 5 points is flagged. For
+  flagged days Yahoo's adjusted return replaces Alpaca's (the price level is rebuilt from it), and the full list is written to the run
+  output. Where Yahoo has no data for the symbol, the day is left as Alpaca shows it and counted as unresolved.
 - **The local cache `scripts/backtest/.price_cache/` is NOT used**: checked 2026-12-18, it holds **raw** closes (SPY 2010-01-04 =
   113.33, the unadjusted print), so dividends are missing and splits appear as crashes (QQQ split 2:1 in 2000). Close-only also means no
   true ATR.
@@ -65,15 +70,25 @@ Rules for the windows:
 EFA, EWJ; TLT, IEF; GLD. (QQQ, sector SPDRs and MDY have 1999 data; IWM 2000, EFA 2001, TLT/IEF 2002, GLD 2004.) This list mixes
 equities, bonds and gold so the method can hold non-equity trends in a weak equity decade.
 
-**Live-tradability caveat:** SPY, QQQ, XLF, XLE, XLV, XLP, XLI, XLB are **Core pool members** and blocked for flex
-(`flex_separation_set`, verified 2026-12-17). Window D tests the **method**; it does not claim those exact ETFs are tradable.
+**Live-tradability caveat:** 12 of the 18 are blocked for flex by `flex_separation_set` (42 symbols, checked 2026-12-18, §7 P7):
+SPY, QQQ, XLF, XLE, XLV, XLP, XLI, XLB **and GLD, TLT, IEF, EWJ** (the draft assumed only the first eight). Window D tests the
+**method**; it does not claim those exact ETFs are tradable.
 
-**E-F, window F ETFs:** E-D minus the eight Core-blocked symbols = IWM, MDY, XLK, XLU, XLY, EFA, EWJ, TLT, IEF, GLD (re-checked against
-`flex_separation_set` at lock, §7 P7).
+**E-F, window F ETFs (10):** IWM, MDY, XLK, XLU, XLY, EFA, plus four same-market substitutes for the blocked non-equity and Japan funds
+(approved by Jorge 2026-12-18), none in `flex_separation_set`:
 
-**Stocks, window F only:** S&P 500 point-in-time (monthly Wikipedia revision snapshots, method of Flex v2 §9 V3; 2016-01 → 2020-12
-snapshots still to be fetched, §7 P2), price ≥ $10, 20-day median dollar volume ≥ $50M. Stock data before 2016 is not available from
-Alpaca, so stocks are judged on window F alone.
+| Blocked | Substitute | Same exposure | Note |
+|---|---|---|---|
+| GLD | SGOL | Physical gold | Listed 2009 |
+| TLT | VGLT | Long-term US Treasuries | Listed 2009 |
+| IEF | VGIT | Intermediate US Treasuries | Listed 2009 |
+| EWJ | BBJP | Japan equities, unhedged | Listed 2018-06; joins window F only after its own 260 sessions (§2 rule). DXJ was not chosen: it is currency-hedged, a different exposure |
+
+Each substitute's coverage and agreement with its original is recorded in §7 P7. Re-checked against `flex_separation_set` at lock.
+
+**Stocks, window F only:** S&P 500 point-in-time (monthly Wikipedia revision snapshots, method of Flex v2 §9 V3; 2016-01 → 2026-12
+cached, §7 P2), price ≥ $10, 20-day median dollar volume ≥ $50M. Stock data before 2016 is not available from
+Alpaca, so stocks are judged on window F alone. **Stocks in `flex_separation_set` are excluded** (the same live rule as the ETFs).
 
 ## 4. Strategies
 
@@ -155,19 +170,22 @@ paper dividends.
 
 | # | Check | Status |
 |---|---|---|
-| P1 | `yfinance` adjusted OHLC for E-D from 1997-06 is complete (no gaps > 3 sessions), and its 2016–2025 daily returns match Alpaca `adjustment="all"` within 0.05% per day on ≥ 99% of days | Not done |
-| P2 | Wikipedia monthly S&P 500 snapshots 2016-01 → 2020-12 fetched (2021-01 → 2026-12 already cached 2026-12-18) | Not done |
-| P3 | FRED `CPIAUCSL` and `DTB3` cover 1997-06 → today | Not done |
-| P4 | Alpaca price-only bars (`adjustment="split"`) for the S&P 500 point-in-time set, for D3 | Not done |
-| P5 | Dividend history ≥ 5 years before 2016 (Alpaca corporate actions or `yfinance` dividends) and TTM diluted EPS (SEC XBRL company facts) for D1–D6; record coverage % | Not done |
-| P6 | Whether Alpaca **paper** accounts credit cash dividends (affects the paper-live read of T2) | Not done |
-| P7 | E-F ETFs re-checked against `flex_separation_set` at lock | Not done |
+| P1 | `yfinance` adjusted OHLC for E-D from 1997-06 is complete (no gaps > 3 sessions), and its 2016–2025 daily returns match Alpaca `adjustment="all"` within 0.05% per day on ≥ 99% of days | **P1a PASS** (2026-12-18: all 18 complete, no gaps). **P1b FAIL** (2026-12-18): only 3 of 18 reach ≥ 99% (QQQ, TLT, IEF); range XLF 87.8% → IEF 99.96%; worst single day XLF 18.4%. **Diagnosis** (same day): not dividends (only 0–22 of the mismatch days per ETF are within a session of an ex-date). The mismatches are single-day close prints that differ and reverse the next day, clustered in March 2020 and on quarterly expiry days (e.g. 2016-03-18): Alpaca's SIP daily close is not always the exchange's official closing-auction price that Yahoo uses. Over 2016–2025 the cumulative returns agree within 4 points on 17 of 18 (e.g. SPY 296% vs 300%, IWM 154.7% vs 154.7%). **Exception XLF: 190% vs 248%**. On 2016-09-19 XLF paid out its real-estate holdings as a special distribution when XLRE was split off. Yahoo adjusts for it; Alpaca `adjustment="all"` shows it as an 18% price drop. Implication: Alpaca may also miss spin-offs in stocks (window F). **Rule changed after seeing the data (Jorge, 2026-12-19):** P1b passes when each ETF's 2016–2025 total return agrees within 5 points between sources, known corporate events named. **Result: PASS** (17 of 18 within 4 points; XLF fails only because of the named 2016-09-19 XLRE spin-off). No series mixes sources: window D uses Yahoo only, window F uses Alpaca only, with the stock spin-off rule in §2 |
+| P2 | Wikipedia monthly S&P 500 snapshots 2016-01 → 2020-12 fetched (2021-01 → 2026-12 already cached 2026-12-18) | **PASS** (2026-12-18): 132 months, 501–505 members each. Feb–Apr 2019 revisions put the company name first; ticker column now chosen by header |
+| P3 | FRED `CPIAUCSL` and `DTB3` cover 1997-06 → today | Keyless CSV refused (403); FRED API 2026-12-18: `DTB3` 1997-01-02 → 2026-12-17, max gap 4 days (PASS). `CPIAUCSL` 1997-01 → 2026-11, but **one month blank (61-day gap; the October 2025 CPI that was never published during the 2025 government shutdown)**, so the literal ≤ 31-day rule fails. **Decided 2026-12-19: that month is filled by linear interpolation** (only the CPI start and end values feed the CPI CAGR). **PASS** with that fill |
+| P4 | Alpaca price-only bars (`adjustment="split"`) for the S&P 500 point-in-time set, for D3 | **PASS** (2026-12-18): 755 of 764 symbols; no bars for BHGE, BLL, CBG, FI, JEC, MMC, PKI, UA.C, WLTW (renamed/delisted tickers) |
+| P5 | Dividend history ≥ 5 years before 2016 (Alpaca corporate actions or `yfinance` dividends) and TTM diluted EPS (SEC XBRL company facts) for D1–D6; record coverage % | Alpaca corporate actions start **2016-01-04** (no pre-2016 history: 608 S&P symbols with dividends, 20,727 rows), so the 5-year lookbacks need `yfinance` dividends for 2011–2015. `yfinance` re-run 2026-12-18 on the corrected list: 764 symbols, 508 with dividend rows, 256 with none (non-payers and delisted names, which Yahoo drops), 0 failures, **376 with history before 2011-02**. Consequence: a payer missing from Yahoo cannot show the 5-year record that D2/D4 need until Alpaca alone holds 5 years (2021-01). So T2 under-includes delisted payers in 2017–2020, a survivorship tilt that is stated, not fixed. SEC EPS pending (needs Jorge's terminal run) |
+| P6 | Whether Alpaca **paper** accounts credit cash dividends (affects the paper-live read of T2) | **PASS** (2026-12-18): paper account shows DIV activities (SGOV, TLT, IEF on 2026-11-05) |
+| P7 | E-F ETFs re-checked against `flex_separation_set` at lock | **FAIL as drafted** (2026-12-18): GLD, TLT, IEF, EWJ also blocked. Fixed by the §3 substitutes. **Re-check PASS** (2026-12-18, 42-symbol blocked set): none of the 10 E-F ETFs is blocked. Daily-return correlation of each substitute with its original over 2016–2025: SGOL/GLD 0.992, VGLT/TLT 0.993, VGIT/IEF 0.975, BBJP/EWJ 0.995. **Alpaca bars begin 2016-01-04 for every symbol** (a request from 2015-01-01 returns nothing earlier; BBJP from 2018-06-21) |
 
 ## 8. Known limitations (stated now, before results)
 - Window D universe includes ETFs flex cannot trade live (§3); the method, not the instruments, is tested there.
 - ETF list survivorship: E-D is chosen today from funds that still exist; failed funds of 1999–2015 are absent.
 - `yfinance` is an unofficial source (the Core studies used it; P1 cross-checks it against Alpaca).
 - $5,000 capital means 1–10 share positions; integer rounding and the 2¢/share cost are a larger drag than on a big account.
+- Alpaca daily closes are SIP last-trade prints, not always the official closing-auction price (§7 P1): single-day differences of up to ~3% in stress (March 2020) that reverse the next day. Stops are judged on these closes.
+- T2 under-includes delisted dividend payers in 2017–2020 (no Yahoo history, §7 P5).
+- Window F trades from 2017-01-12 only: about 10 years, one full bear market (2022) and the 2020 crash.
 - Taxes are not modelled; a trend strategy realizes short-term gains.
 - T2's payout data (D6) comes from XBRL filings and may be incomplete for some issuers; coverage is reported and D6-off is a sensitivity.
 
