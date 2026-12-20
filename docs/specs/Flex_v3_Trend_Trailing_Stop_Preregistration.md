@@ -194,3 +194,43 @@ paper dividends.
 2. Capital assumption $5,000 (5% sleeve of a ~$100k account).
 3. Window D using Core-blocked ETFs to test the method (§3 caveat).
 4. The three versions T, T1, T2 as written, and nothing else.
+
+---
+
+## Post-run clarification, no rule change
+
+Points the locked text left open, as implemented in `research/flexv3/backtest.py` (each is also written into every run header):
+E2 "top 25%" = rank ≤ ceil(n/4) among symbols eligible that day; E3 ties count as a fresh high; the stop trigger compares close s
+with the stop as it stood after session s−1; initial stop/risk use the entry session's ATR, sizing uses equity and ATR at the decision
+close; an order cash cannot fully cover is cut to what cash covers; the open-position limit counts held positions not already flagged
+to exit plus same-day decisions; no decision on a window's last session (open positions marked to market, not counted as trades); CPI
+for a date = last observation whose month ended ≥ 45 days earlier; crisis close-ups for window D are calendar 2000–2002 and 2007–2009.
+§3 says "16 ETFs" but lists 18; the 18 listed were used.
+
+## 10. Step 1 result: window D (run 2026-12-19, plan lock e0aa876)
+
+Output `C:\Script-Info\FlexV3-Backtest\run-D-20261219-095953\`. 1999-01-04 → 2015-12-31, $5,000, 18 ETFs, costs 2¢/share/side,
+cash at T-bills. Mechanics independently re-checked on all 662 trades (limits, re-entry gap, and every exit one session after the
+close that broke the recomputed stop: 0 mismatches).
+
+| | T | T1 | SPY (total return) | C5-like proxy |
+|---|---|---|---|---|
+| End equity | $6,869 | $7,081 | | |
+| Net CAGR | 1.89% | 2.07% | 4.90% | 7.43% |
+| CPI CAGR / G1 target | 2.21% / 7.21% | same | | |
+| **G1** CAGR ≥ CPI + 5 | **fail** | **fail** | | |
+| Max drawdown (**G2**) | −10.9% **pass** | −10.7% **pass** | −55.2% | |
+| 2000–2012 CAGR vs CPI 2.50%, SPY 1.60% (**G3**) | 2.26% **fail** | 2.55% **pass** (by 0.05 pts) | | |
+| Closed trades (**G4**) | 329 **pass** | 333 **pass** | | |
+| Profit factor / hit rate | 1.11 / 41% | 1.16 / 41% | | |
+| Avg invested | 27.5% | 27.0% | | |
+| Correlation with SPY / C5 proxy | 0.34 / 0.51 | 0.34 / 0.51 | | |
+
+**Verdict: NO-GO for v3 T and T1. Window F is not run for them** (§5 step 1). T2 (dividend stocks, window F only) is unaffected by
+this verdict and remains a separate, single run.
+
+What the numbers say (reported, not judged): the stop did its job: drawdowns of −4% in 2000–2002 and −5% in 2007–2009 against SPY's
+−48% and −55%. But the strategy sat about 73% in T-bills and earned roughly inflation; real CAGR was −0.3% (T) and −0.1% (T1). No
+reported sensitivity comes near the 7.2% target: the best, E3 off, reaches 3.4% (T) and 3.3% (T1). With 0.5% risk per trade and a 3×ATR stop, a position is ~12% of
+equity, and the filters rarely let more than two or three qualify at once. By ETF (T): gold +$381, health care +$210, EFA +$198;
+IWM −$176, EWJ −$169, QQQ −$143.
