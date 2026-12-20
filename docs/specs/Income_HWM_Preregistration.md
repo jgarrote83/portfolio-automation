@@ -1,0 +1,87 @@
+# Income portfolio with a high-water-mark withdrawal rule: test plan and pre-registration draft
+
+**Status: DRAFT, not locked.** Written 2026-12-20 on branch `docs/income-portfolio-plan`. It becomes LOCKED at the commit that changes
+this status line, after Jorge signs off §9 (no new data is needed: the cache of `Income_Portfolio_Preregistration.md` is reused). From
+then on nothing above "Post-run clarification, no rule change" may change. The lock SHA is written into every run header.
+
+Scope: research only, hypothetical $500,000. No Azure resource, no order endpoint, nothing in `src/`. Code in `research/income/`;
+output to `C:\Script-Info\Income-Portfolio\` (never the repo). Pre-tax.
+
+---
+
+## 0. Why this study exists, and what is already known (read first)
+
+`Income_Portfolio_Preregistration.md` (locked d5fa7bc, result §10, 2026-12-20) was a **NO-GO**. Its main finding: Jorge's withdrawal
+rule measured each year's gain from the previous year-end, so the rebound after a loss counted as a gain and was paid out while the
+loss stayed. Every portfolio, 60/40 included, ended 19–38% below $500,000 in real terms. Jorge asked (2026-12-20) to keep his rule but
+measure gains against a **high-water mark**.
+
+**This is not a fresh test.** The same window (2007-04-02 → 2026-12-18), data and portfolios are reused, and their returns before
+withdrawals are **already known**: real CAGR 60/40 5.19%, A 4.01%, B 2.88%, C 3.03% (D 0.45%). The withdrawal rule cannot change those
+numbers. What is unknown is only how the new rule changes the capital path and the income. A pass here is descriptive evidence; the
+clean test is the paper-live gate (§5.3).
+
+## 1. The withdrawal rule (Jorge's rule, measured against a protected line)
+
+A **protected value P** starts at $500,000 on 2007-04-02. On the last session of each calendar year (and on the window's last session,
+part year):
+
+1. π = CPI change since the previous year-end (CPI rule of the earlier plan §1).
+2. **P grows by inflation + 1%:** P_new = P_prev × (1 + π + 1% × f), where f = days/365.25 for the first and last part years, else 1.
+3. **Withdraw W = max(0, V − P_new)**, where V is the portfolio value that session. Nothing is withdrawn while V ≤ P_new.
+4. Cash comes from T-bills first, then pro rata; the version's year-end rebalance follows (as the earlier plan §2.4).
+
+Property, stated now: in a year that starts exactly on the line (V = P), W equals the earlier rule's withdrawal. The rules differ only
+after a loss. Then the new rule pays nothing until the portfolio has climbed back above the line, which keeps growing by inflation + 1.
+
+## 2. Portfolios (unchanged from the earlier plan, nothing else)
+
+| Candidate | Definition |
+|---|---|
+| **60/40** | 60% SPY / 40% AGG, year-end rebalance (earlier plan §4.0); now a candidate, not only a benchmark |
+| **A** | Fixed mix (§4.1 of the earlier plan) |
+| **B** | Fixed mix with the 10-month trend filter (§4.2) |
+| **C** | B plus the 3-sector momentum tilt (§4.3) |
+
+D is not carried over: it failed on its returns before withdrawals (0.45% real), which no withdrawal rule changes.
+
+## 3. Verdicts (proposed; §9 sign-off)
+
+| # | Criterion |
+|---|---|
+| H1 | Real value after withdrawals at the window end ≥ $500,000 (principal intact) |
+| H2 | Real value after withdrawals below $500,000 for no more than **[N] consecutive month-ends** (Jorge sets N at sign-off; §9 item 2) |
+| H3 | Real CAGR before withdrawals ≥ 3.0% (already known: 60/40, A, C pass; B fails; recorded, not re-decided) |
+
+**Selection:** among candidates passing H1–H3, the largest total withdrawals in start-date dollars. If none passes: NO-GO.
+
+Always reported (never decide): withdrawals per year (start-date dollars); the longest run of years with no withdrawal; years until
+the first withdrawal after 2008, 2020 and 2022; real value path against P; everything §5.1 of the earlier plan reports.
+
+## 4. Reported variants (one change at a time; never decide, never selected)
+
+- **Income floor from the reserve:** in a year with W = 0, pay 2% of V from the T-bill sleeve (to live on). Later excess first refills
+  the reserve to its target weight, then the normal W applies.
+- Line growth of inflation + 0% and inflation + 2% instead of + 1%.
+- Window from 2016 only.
+
+## 5. Procedure
+
+Run the four candidates once on the cached data. Apply H1–H3, select, report and stop. No tuning after results. Then, for any GO, the
+paper-live gate:
+
+### 5.3 Paper-live gate
+Twelve months on paper with the selected portfolio and this rule before any real money.
+
+## 8. Known limitations (stated now)
+- Same window, data and portfolios as the NO-GO study: returns are known; only the rule is new (§0).
+- A high-water mark can mean several years without income after a crash; the floor variant (§4) shows the cost of paying through it.
+- Pre-tax; TIP as a fund rather than a ladder; ETF survivorship (as the earlier plan §8).
+
+## 9. Sign-off needed from Jorge (then lock)
+1. The rule in §1: the line starts at $500,000 and grows by inflation + 1% a year; withdraw only what is above it.
+2. **N for H2.** The earlier run showed that every portfolio with stocks stayed below $500,000 well over 6 months after 2008 (even
+   with steady withdrawals: B 13 months, C 14). Options: keep 6 (expect every candidate to fail H2), or set 24 or 36 months. This is
+   chosen knowing the earlier results, which is disclosed in the run header.
+3. Candidates 60/40, A, B, C, and dropping D.
+4. Selection by largest real withdrawals among passes.
