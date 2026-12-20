@@ -199,3 +199,46 @@ Twelve months live on paper with the same rules before any real money or rule ch
 2. The withdrawal rule in §2, including "no withdrawal when the return ≤ inflation + 1%, no catch-up".
 3. The sleeves and weights in §4, and the four versions A, B, C, D (D's universe and rules in §4.4) plus the 60/40 benchmark, nothing else.
 4. Window 2007-04-02 → last session, `yfinance` data, pre-tax, $500,000.
+
+---
+
+## Post-run clarification, no rule change
+
+Points the locked text left open are listed as `INTERPRETATIONS` in `research/income/backtest.py` and in every run header (e.g. the
+first and last years are part years, so their "+1%" is scaled by days/365.25; returns before withdrawals are time-weighted). The
+locked name rule admits some single-stock option-income ETFs (e.g. AAPY, AAIB) whose names lack the excluded words; D never held one.
+
+## 10. Result (run 2026-12-20, plan lock d5fa7bc)
+
+Output `C:\Script-Info\Income-Portfolio\run-20261220-110438\`. 2007-04-02 → 2026-12-18, $500,000, CPI CAGR 2.60%. Verified
+independently: every withdrawal (100 rows) matches §2 within rounding; Version A rebuilt from raw prices gives the same 6.72% nominal
+CAGR; every 6th D decision (40) re-derived from raw data picks the same ETFs.
+
+| | 60/40 | A fixed | B trend | C trend + sectors | D income-ETF rotation |
+|---|---|---|---|---|---|
+| Real CAGR before withdrawals (I1 ≥ 3.0%) | 5.19% | **4.01% pass** | 2.88% fail | **3.03% pass** | 0.45% fail |
+| Longest run below start, month-ends (I2 ≤ 6) | 228 | 228 fail | 109 fail | 157 fail | 235 fail |
+| Real value at end (I3 ≥ $500k) | $337k | $353k fail | $390k fail | $404k fail | $311k fail |
+| Beats 60/40 (I4) | — | fail | fail | fail | fail |
+| Withdrawn, start-date dollars | $581k | $469k | $380k | $373k | $221k |
+| Years with no withdrawal | 6 of 20 | 4 | 6 | 7 | 10 |
+| Max drawdown, time-weighted | −33.7% | −32.9% | −11.6% | −11.1% | −19.9% |
+| 2008–2009 / 2022 (time-weighted) | −5.2% / −16.1% | −4.5% / −10.3% | +11.6% / −11.2% | +8.7% / −6.1% | −12.5% / −5.2% |
+
+**Verdict: NO-GO.** No version passes I1–I4. Multiple testing: four versions received a verdict. Per §5 step 1: report and stop.
+
+What the numbers say (reported, not judged):
+- **The withdrawal rule is what erodes the capital.** Every portfolio, the 60/40 included, earned more than inflation + 1 before
+  withdrawals, yet ended 19–38% below $500,000 in real terms. The rule takes all of a good year's gain above inflation + 1 but never
+  takes back a bad year's loss, so each rebound after a loss is paid out (60/40: $0 in 2008, then $64,000 in 2009), and the losses
+  stay in the portfolio for good. The §5.2 steady-income variant (2% of each year's starting value) shows the difference: A ends at
+  $746k real, B at $600k and C at $617k (I3 would pass for all three), paying less in total ($208k–$222k) but in every year.
+- **I2 (no more than 6 months below the start) is very hard with any stock exposure:** even B and C with the steady rule spent
+  13–14 months below $500,000 after 2008.
+- **The trend filter (B, C) did its job in crashes** (positive 2008–2009, drawdowns of about −11%) but cost about 1 point a year of
+  return against A.
+- **D (income-ETF rotation) did worst:** about 8× turnover a year, fewer than 5 qualifiers in 61 of 237 months, and −12.5% in
+  2008–2009. Its sensitivities (never decide): without the price-erosion test 1.82%, on the fixed 24-ETF list 1.70%, top 3 0.16%,
+  top 7 0.59%, without covered-call funds 0.09%.
+- Sensitivities otherwise (never decide): costs 0%–0.15% and no gold move A–C by less than 0.4 points; from 2016 only, A reaches
+  4.97% and 60/40 5.96%.
