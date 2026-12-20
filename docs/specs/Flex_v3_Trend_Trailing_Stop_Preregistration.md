@@ -234,3 +234,32 @@ What the numbers say (reported, not judged): the stop did its job: drawdowns of 
 reported sensitivity comes near the 7.2% target: the best, E3 off, reaches 3.4% (T) and 3.3% (T1). With 0.5% risk per trade and a 3×ATR stop, a position is ~12% of
 equity, and the filters rarely let more than two or three qualify at once. By ETF (T): gold +$381, health care +$210, EFA +$198;
 IWM −$176, EWJ −$169, QQQ −$143.
+
+## 11. Step 3 result: T2 on window F (run 2026-12-20, plan lock e0aa876)
+
+Output `C:\Script-Info\FlexV3-Backtest\run-T2-20261220-095455\`, code `research/flexv3/t2.py` + `t2_data.py` (interpretations in
+the run header). With all filter history from Alpaca only (Jorge, 2026-12-19), D2's 60 month-end TTM yields first exist for
+January 2022, so T2 ran **2022-01-03 → 2026-12-18** (about 5 years; the §2 "from 2017-01-12" applied to T/T1, which were not run).
+Spin-off rule: 78 days corrected from Yahoo; 2,023 days with a > 10% move had no Yahoo data (mostly delisted names) and were left as
+Alpaca shows them. Mechanics re-checked independently on all 267 trades (limits, sector cap, membership, every gap and trail exit
+recomputed: 0 mismatches).
+
+| | T2 | SPY (total return) | C5-like proxy |
+|---|---|---|---|
+| End equity ($5,000 start) | $6,119 | | |
+| Net CAGR | 4.16% | 10.33% | 4.53% |
+| CPI CAGR / G1 target | 4.10% / 9.10% | | |
+| **G1** CAGR ≥ CPI + 5 | **fail** | | |
+| Max drawdown (**G2**) | −8.5% **pass** | −24.5% | |
+| Closed trades (**G4**) | 267 **pass** | | |
+| Profit factor / hit rate | 1.18 / 42% | | |
+| Avg invested | 39.7% | | |
+| 2022 / 2023 / 2024 / 2025 / 2026 | −4.2% / +6.5% / +14.8% / +2.6% / +1.9% | −18.6% / +26.2% / +24.9% / +17.7% / +7.9% | |
+
+**Verdict: NO-GO for T2.** With T and T1 already NO-GO on window D (§10), **v3 ends with no strategy passing.** Per §5 step 5: report
+and stop; no tuning, no new variants.
+
+Reported, not judged: T2 roughly matched inflation (real CAGR +0.1%) with small drawdowns, as T/T1 did. The dividend filters left
+70–133 eligible names a month (e.g. 2022-01: 503 members → D1 261 → D2 238 → D3 218 → D4 186 → D5 176 → D6 110). Exits: 152 gap
+stops, 113 close-triggered trail stops, 2 delistings. Sensitivities (never decide): the highest is E3 off at 7.5% CAGR, still below the
+9.1% target; slippage, trail width, T-bills off and D6 off all stay between 2.2% and 4.6%; month-end entries only 2.4%.
