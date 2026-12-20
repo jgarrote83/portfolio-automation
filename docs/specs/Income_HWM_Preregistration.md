@@ -1,6 +1,6 @@
 # Income portfolio with a high-water-mark withdrawal rule: test plan and pre-registration draft
 
-**Status: DRAFT, not locked.** Written 2026-12-20 on branch `docs/income-portfolio-plan`. It becomes LOCKED at the commit that changes
+**Status: LOCKED 2026-12-20.** Jorge signed off §9 the same day (N = 24 months). The SHA of the commit that changed this line is the lock reference. Draft written 2026-12-20 on branch `docs/income-portfolio-plan`. It becomes LOCKED at the commit that changes
 this status line, after Jorge signs off §9 (no new data is needed: the cache of `Income_Portfolio_Preregistration.md` is reused). From
 then on nothing above "Post-run clarification, no rule change" may change. The lock SHA is written into every run header.
 
@@ -50,7 +50,7 @@ D is not carried over: it failed on its returns before withdrawals (0.45% real),
 | # | Criterion |
 |---|---|
 | H1 | Real value after withdrawals at the window end ≥ $500,000 (principal intact) |
-| H2 | Real value after withdrawals below $500,000 for no more than **[N] consecutive month-ends** (Jorge sets N at sign-off; §9 item 2) |
+| H2 | Real value after withdrawals below $500,000 for no more than **24 consecutive month-ends** (N = 24, chosen by Jorge at sign-off knowing the earlier results; §9 item 2) |
 | H3 | Real CAGR before withdrawals ≥ 3.0% (already known: 60/40, A, C pass; B fails; recorded, not re-decided) |
 
 **Selection:** among candidates passing H1–H3, the largest total withdrawals in start-date dollars. If none passes: NO-GO.
@@ -78,7 +78,7 @@ Twelve months on paper with the selected portfolio and this rule before any real
 - A high-water mark can mean several years without income after a crash; the floor variant (§4) shows the cost of paying through it.
 - Pre-tax; TIP as a fund rather than a ladder; ETF survivorship (as the earlier plan §8).
 
-## 9. Sign-off needed from Jorge (then lock)
+## 9. Sign-off (given by Jorge 2026-12-20: all four items, N = 24 months)
 1. The rule in §1: the line starts at $500,000 and grows by inflation + 1% a year; withdraw only what is above it.
 2. **N for H2.** The earlier run showed that every portfolio with stocks stayed below $500,000 well over 6 months after 2008 (even
    with steady withdrawals: B 13 months, C 14). Options: keep 6 (expect every candidate to fail H2), or set 24 or 36 months. This is
