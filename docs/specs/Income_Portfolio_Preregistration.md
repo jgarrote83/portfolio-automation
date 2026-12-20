@@ -71,9 +71,9 @@ SPY). This study is a different construction (multi-asset income), but a pass he
 paper-live gate (§5.3) is the only clean test. TIPS real yields were low or negative in 2012–2021 and are near 2% today, so history
 understates the TIPS sleeve's forward return; reported in §5.1, not corrected.
 
-## 4. Versions (fixed now: three versions plus one benchmark, nothing else)
+## 4. Versions (fixed now: four versions plus one benchmark, nothing else)
 
-**Sleeves and target weights (used by A, B, C):**
+**Sleeves and target weights (used by A, B, C; D uses its own universe, §4.4):**
 
 | Sleeve | Weight | Instrument | Role |
 |---|---|---|---|
@@ -103,14 +103,61 @@ As B, except the 40% US sleeve is split:
   (close 21 sessions ago ÷ close 252 sessions ago − 1) among those passing the same 10-month trend test, chosen at each month-end. If
   fewer than 3 pass, the unfilled share goes to T-bills.
 
-### 4.4 Selection
-Among A, B and C passing **all of I1–I4**, the one with the **largest total real withdrawals** is selected (the brief's purpose is
+### 4.4 Version D: income-ETF rotation (Flex v3 T2 filters + T's trend, applied monthly to income ETFs)
+Added 2026-12-20 at Jorge's request ("apply T2 to high-income ETFs and choose them by market signals and trends"), before any
+result of any version exists. It carries over T2's yield test (D1) and no-price-erosion test (D3), and T's trend and momentum
+ranking. T's daily ratcheting stop is **not** carried over: in Flex v3 it whipsawed and kept 60–75% in cash, so D decides monthly.
+
+**Universe: rule-based, rebuilt every month (replaces a hand-picked list; Jorge, 2026-12-20).** A named list is a choice made with
+hindsight (funds named because they did well) and misses funds launched later; the rule below finds them only if they qualified at
+the time.
+
+1. **Source list:** Nasdaq Trader's public symbol directory `nasdaqtraded.txt`, downloaded once at run time (snapshot date in the run
+   header): rows with `ETF = Y` and `Test Issue = N`. A check on 2026-12-20 found 5,883 US-listed ETFs.
+2. **Income name rule** (case-insensitive, on `Security Name`): include if it matches
+   `dividend|income|yield|premium|covered call|buywrite|buy-write|option|preferred|reit|real estate|utilit|infrastructure|mlp|midstream|pipeline|high yield|bank loan|senior loan|treasury|tips|inflation`;
+   exclude if it matches `\b(2x|3x|ultra|ultrashort|inverse|bear|leveraged)\b|daily|single stock|yieldmax|bitcoin|ether|crypto`.
+   (The 2026-12-20 check, before the Treasury/TIPS words were added, kept 982 ETFs, including DIVO, IDVO, DVYA and 21 Asia or
+   emerging-market dividend funds.)
+3. **Group** (first match wins, in this order; used for the 2-per-group cap):
+
+   | # | Group | Name words |
+   |---|---|---|
+   | 1 | Covered call / option income | covered call, buywrite, buy-write, premium, option, enhanced |
+   | 2 | Treasuries and TIPS | treasury, tips, inflation, government |
+   | 3 | Real estate | reit, real estate, mortgage |
+   | 4 | Preferreds | preferred |
+   | 5 | Credit | high yield, bank loan, senior loan, corporate, bond, credit, fixed income |
+   | 6 | Infrastructure, MLP, utilities | infrastructure, mlp, midstream, pipeline, utilit, energy |
+   | 7 | Asia and emerging-market equity income | asia, pacific, japan, china, india, emerging, korea, taiwan, hong kong |
+   | 8 | International equity income | international, global, world, developed, ex-us, ex us, foreign, europe, eafe |
+   | 9 | US equity income | everything else |
+
+4. **Point-in-time eligibility at each month-end:** at least 756 sessions (3 years) of its own price history; at least 12 months
+   since its first distribution; median of the last 20 sessions' price-only close × volume ≥ **$5 million** (an 18% position is about
+   $90,000).
+
+**Reported comparison (never decides):** the same rules on a fixed 24-ETF list (VYM, DVY, SDY, SCHD, HDV, SPYD, IDV, VYMI, VNQ, IYR,
+XLU, PFF, HYG, JNK, LQD, EMB, BKLN, TIP, IEF, TLT, QYLD, XYLD, JEPI, AMLP), to show whether the wider universe helps.
+
+**At each month-end close**, an ETF qualifies when all hold:
+1. **Yield:** trailing-12-month distributions ÷ price > SPY's trailing-12-month dividend yield (same measure).
+2. **No price erosion:** price-only close (split-adjusted, not distribution-adjusted) ≥ its value 3 years earlier.
+3. **Trend:** adjusted close > the mean of its last 10 month-end adjusted closes (including this one).
+
+Qualifiers are ranked by **12-1 momentum** on the adjusted close (close 21 sessions ago ÷ close 252 sessions ago − 1; ties by
+symbol). The top 5 are held at **18% each**, with **at most 2 per group**; the reserve is a fixed **10% in T-bills**. Any of the 5
+slots left unfilled goes to T-bills. Weights are set at the **next session's close** and drift until the next month-end. The §2
+withdrawal is taken at year end from T-bills first; D has no separate year-end rebalance (the month-end reset covers it).
+
+### 4.5 Selection
+Among A, B, C and D passing **all of I1–I4**, the one with the **largest total real withdrawals** is selected (the brief's purpose is
 income). If none passes: **NO-GO**, and no other mix is tried on this window.
 
 ## 5. Procedure and reporting
 
-1. Run the benchmark, A, B and C once. Apply I1–I4. Select per §4.4. Report and stop; no tuning, no new versions after results.
-2. Multiple testing: three versions get a verdict; record that beside any GO.
+1. Run the benchmark, A, B, C and D once. Apply I1–I4. Select per §4.5. Report and stop; no tuning, no new versions after results.
+2. Multiple testing: four versions get a verdict; record that beside any GO.
 
 ### 5.1 Always reported
 Per version: real and nominal CAGR before and after withdrawals; withdrawals by year (start-date dollars) and in total; years with
@@ -120,7 +167,7 @@ using today's TIPS real yield and T-bill rate in place of history for those two 
 
 ### 5.2 Reported sensitivities (one change at a time; never decide, never selected)
 Annual instead of monthly trend checks (B, C); costs 0% and 0.15%; no gold (its 5% to TIP); a steady-income withdrawal rule (withdraw
-2% of the year's starting real value every year, funded from the reserve); window from 2016 (Alpaca era) only.
+2% of the year's starting real value every year, funded from the reserve); window from 2016 (Alpaca era) only. For D only: the fixed 24-ETF list (§4.4); top 3 and top 7 instead of 5; yield test off; no-price-erosion test off (shows what the erosion filter costs or saves); covered-call group removed.
 
 ### 5.3 Paper-live gate (after any GO)
 Twelve months live on paper with the same rules before any real money or rule change.
@@ -133,13 +180,15 @@ Twelve months live on paper with the same rules before any real money or rule ch
 | Q2 | VIG has ≥ 10 completed month-ends before 2007-04-02 | Not done |
 | Q3 | `DTB3` and `CPIAUCSL` cached through the last session (refresh if not; CPI October 2025 interpolated) | Not done |
 | Q4 | A spot check of one sleeve's 2016–2025 total return against Alpaca `adjustment="all"` (cached `alpaca_etf_adjusted.pkl` holds EFA, GLD, the sector SPDRs) within 5 points | Not done |
+| Q5 | D universe: download `nasdaqtraded.txt`, apply the §4.4 name rule and groups; fetch `yfinance` adjusted and price-only (`auto_adjust=False`) closes, volume and distributions for every match and SPY. Record the snapshot date, counts per group, how many have no Yahoo data, and how many ever meet the §4.4 eligibility (3 years, 12 months of distributions, $5M volume) by year | Not done |
 
 ## 8. Known limitations (stated now, before results)
 - Pre-tax. In a taxable account, dividends, TIPS inflation adjustments and monthly trend switches (B, C) create yearly tax; an IRA
   avoids this. B and C trade more than A.
 - TIP is a fund, not a ladder: its price falls when real yields rise (2022). A ladder held to maturity would not show that loss, so A–C
   are judged slightly harshly on the anchor sleeve.
-- ETF survivorship: the instruments are chosen today from funds that still exist.
+- ETF survivorship: the instruments are chosen today from funds that still exist. D's universe especially: the directory lists only funds alive today, so income ETFs that closed or collapsed before the run are absent, which flatters D; groups come from fund names, which can mislead (the yield and price-erosion filters catch most misfits).
+- D's early years have a small universe: only ETFs listed before about 2004 qualify in 2007 (3 years of history needed), so D's choices widen mainly after 2010.
 - One historical path; 2007–2026 is not unseen (§3).
 - The brief's rule withdraws nothing in weak years; living costs in those years must come from outside or from the §5.2 steady
   variant, which is reported, not tested.
@@ -148,5 +197,5 @@ Twelve months live on paper with the same rules before any real money or rule ch
 1. Targets I1–I4, including the I2 reading: "real value after withdrawals below the starting $500,000 for more than 6 consecutive
    month-ends" (the stricter "below the previous peak" is reported only).
 2. The withdrawal rule in §2, including "no withdrawal when the return ≤ inflation + 1%, no catch-up".
-3. The sleeves and weights in §4, and the three versions A, B, C plus the 60/40 benchmark, nothing else.
+3. The sleeves and weights in §4, and the four versions A, B, C, D (D's universe and rules in §4.4) plus the 60/40 benchmark, nothing else.
 4. Window 2007-04-02 → last session, `yfinance` data, pre-tax, $500,000.
