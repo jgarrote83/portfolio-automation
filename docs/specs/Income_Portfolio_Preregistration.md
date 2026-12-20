@@ -1,6 +1,6 @@
 # Income portfolio: test plan and pre-registration draft
 
-**Status: DRAFT, not locked.** Written 2026-12-20 on branch `docs/income-portfolio-plan`, before any return of any version below has
+**Status: LOCKED 2026-12-20.** Checks Q1–Q5 passed (§7) and Jorge signed off §9. The SHA of the commit that changed this line is the lock reference. Draft written 2026-12-20 on branch `docs/income-portfolio-plan`, before any return of any version below has
 been computed. It becomes LOCKED at the commit that changes this status line, which happens only after (1) the pre-run checks in §7
 pass and (2) Jorge signs off §9. From then on nothing above the heading "Post-run clarification, no rule change" may change. The lock
 commit SHA is written into every run header.
@@ -176,11 +176,11 @@ Twelve months live on paper with the same rules before any real money or rule ch
 
 | # | Check | Status |
 |---|---|---|
-| Q1 | `yfinance` adjusted daily closes for TIP, VIG, EFA, VNQ, GLD, SPY, AGG and the 9 sector SPDRs cover 2006-01 → last session without gaps > 3 sessions | Not done |
-| Q2 | VIG has ≥ 10 completed month-ends before 2007-04-02 | Not done |
-| Q3 | `DTB3` and `CPIAUCSL` cached through the last session (refresh if not; CPI October 2025 interpolated) | Not done |
-| Q4 | A spot check of one sleeve's 2016–2025 total return against Alpaca `adjustment="all"` (cached `alpaca_etf_adjusted.pkl` holds EFA, GLD, the sector SPDRs) within 5 points | Not done |
-| Q5 | D universe: download `nasdaqtraded.txt`, apply the §4.4 name rule and groups; fetch `yfinance` adjusted and price-only (`auto_adjust=False`) closes, volume and distributions for every match and SPY. Record the snapshot date, counts per group, how many have no Yahoo data, and how many ever meet the §4.4 eligibility (3 years, 12 months of distributions, $5M volume) by year | Not done |
+| Q1 | `yfinance` adjusted daily closes for TIP, VIG, EFA, VNQ, GLD, SPY, AGG and the 9 sector SPDRs cover 2006-01 → last session without gaps > 3 sessions | **PASS** (2026-12-20, `yfinance` 1.7.0): all 16 run to 2026-12-18 with no missing session. VIG starts 2006-05-02, which §3 already states; the check's literal "2006-01" was a drafting slip and VIG was checked against 2006-05 |
+| Q2 | VIG has ≥ 10 completed month-ends before 2007-04-02 | **PASS**: 11 |
+| Q3 | `DTB3` and `CPIAUCSL` cached through the last session (refresh if not; CPI October 2025 interpolated) | **PASS**: `DTB3` to 2026-12-17 (rates for a day use the previous day's row), `CPIAUCSL` to 2026-11; October 2025 CPI blank, interpolated in the run |
+| Q4 | A spot check of one sleeve's 2016–2025 total return against Alpaca `adjustment="all"` within 5 points | **PASS**: EFA 124.03% vs 124.01%, GLD equal, XLU −2.1, XLK −3.8, SPY −3.8 points |
+| Q5 | D universe: directory, name rule, groups, `yfinance` data, eligibility by year | **PASS** (snapshot created 2026-12-18 18:03): 5,883 US-listed ETFs; 1,127 match the rule (US income 414, credit 163, Treasuries/TIPS 163, covered call 161, infrastructure/MLP/utilities 66, real estate 57, international 56, preferreds 29, Asia/EM 18); all 1,127 have Yahoo data; 282 are ever eligible. Eligible per year: 13 (2007), 14, 16, 26, 35, 37, 44, 53, 71, 80, 79, 104, 101, 130, 123, 153, 138, 140, 182, 239 (2026). 2007: DVY, ICF, IDGT, IDU, IEF, IYR, LQD, RWR, SHY, TIP, TLT, VNQ, XLU. A first run downloaded from 2006 only, which hid older funds' history; the universe is now fetched from 2000 |
 
 ## 8. Known limitations (stated now, before results)
 - Pre-tax. In a taxable account, dividends, TIPS inflation adjustments and monthly trend switches (B, C) create yearly tax; an IRA
@@ -193,7 +193,7 @@ Twelve months live on paper with the same rules before any real money or rule ch
 - The brief's rule withdraws nothing in weak years; living costs in those years must come from outside or from the §5.2 steady
   variant, which is reported, not tested.
 
-## 9. Sign-off needed from Jorge (then lock)
+## 9. Sign-off (given by Jorge 2026-12-20, all four items)
 1. Targets I1–I4, including the I2 reading: "real value after withdrawals below the starting $500,000 for more than 6 consecutive
    month-ends" (the stricter "below the previous peak" is reported only).
 2. The withdrawal rule in §2, including "no withdrawal when the return ≤ inflation + 1%, no catch-up".
