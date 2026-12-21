@@ -85,3 +85,38 @@ Twelve months on paper with the selected portfolio and this rule before any real
    chosen knowing the earlier results, which is disclosed in the run header.
 3. Candidates 60/40, A, B, C, and dropping D.
 4. Selection by largest real withdrawals among passes.
+
+---
+
+## Post-run clarification, no rule change
+
+Points the locked text left open are listed as `INTERPRETATIONS` in `research/income/hwm.py` (plus those of `backtest.py`) and in every
+run header; e.g. the floor variant has no separate refill step because the year-end rebalance restores the reserve weight.
+
+## 10. Result (run 2026-12-20, plan lock 3d6f5d1)
+
+Output `C:\Script-Info\Income-Portfolio\run-hwm-20261220-115126\`. 2007-04-02 → 2026-12-18, $500,000; the line ends at $605,415 in
+2007 dollars. Verified independently from the saved values: the line and all 80 withdrawals follow §1 exactly, and the months-below-
+start counts match.
+
+| | 60/40 | A fixed | B trend | **C trend + sectors** |
+|---|---|---|---|---|
+| H1 real value at end ≥ $500k | $603k pass | $605k pass | $592k pass | **$605k pass** |
+| H2 longest run below $500k ≤ 24 month-ends | 35 fail | 33 fail | 16 pass | **20 pass** |
+| H3 real CAGR before withdrawals ≥ 3.0% (known in advance) | 5.19% pass | 4.01% pass | 2.88% fail | **3.03% pass** |
+| Withdrawn, 2007 dollars | $473k | $337k | $220k | **$225k** |
+| Years with no withdrawal | 10 of 20 | 9 | 10 | **9** |
+| Longest run of years without withdrawal | 4 | 4 | 5 | **3** |
+| Max real drawdown | −35.5% | −35.1% | −24.1% | **−21.6%** |
+
+**Verdict: GO for C** (the only candidate passing H1–H3). Multiple testing: four candidates received a verdict. Next: the paper-live
+gate (§5.3), twelve months on paper before any real money.
+
+**Read this with the GO (reported, not judged):**
+- **C passed by a hair:** H3 by 0.03 points (3.03% vs 3.00%), H2 by 4 months (20 vs 24). In the earlier study's sensitivities, costs
+  of 0.15% instead of 0.05% put C at 2.82% real (fails H3); here, starting in 2016 puts C at 28 months below the start (fails H2).
+- **The income is lumpy:** 9 of 20 years paid nothing (e.g. 2022–2024 in a row); 2013 and 2020 paid $57k and $53k.
+- **Not fresh evidence:** C's returns before withdrawals were known before this plan was written, and N = 24 was chosen after the
+  earlier results (§0, §9).
+- Reported variants (never decide): C with the 2% income floor pays every year, $254k in total, ends at $558k real and 22 months below
+  the start (would pass H1–H3); line + 2% gives $147k withdrawn and $711k at the end; line + 0% gives $304k and exactly $500k.
